@@ -1,5 +1,8 @@
 import datetime
-from sqlalchemy import Column, Integer, String, Boolean, DateTime, ForeignKey, Text, Float
+from sqlalchemy import (
+    Column, Integer, String, Boolean, DateTime, ForeignKey, Text, Float, JSON,
+    UniqueConstraint, CheckConstraint,
+)
 from sqlalchemy.orm import relationship
 from .database import Base
 
@@ -22,6 +25,12 @@ class User(Base):
     semester = Column(Integer, nullable=True) # For students (1-8)
     status = Column(String(20), default="ACTIVE") # "ACTIVE", "ON_LEAVE", "INACTIVE"
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    # A1: relational links. The string `department` above stays for now (legacy readers).
+    department_id = Column(Integer, ForeignKey("departments.id"), nullable=True, index=True)
+    section_id = Column(Integer, ForeignKey("sections.id"), nullable=True, index=True)  # students only
+
+    department_ref = relationship("Department", foreign_keys=[department_id])
+    section = relationship("Section", foreign_keys=[section_id], back_populates="students")
 
     # Relationships
     slots = relationship("Slot", back_populates="faculty", cascade="all, delete-orphan", foreign_keys="Slot.faculty_id")
@@ -97,7 +106,12 @@ class Course(Base):
     faculty_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     section = Column(String(20), default="Sec-A")
     description = Column(Text, nullable=True)
+    # A1: relational links (legacy `department` / `section` strings are kept for now).
+    department_id = Column(Integer, ForeignKey("departments.id"), nullable=True, index=True)
+    section_id = Column(Integer, ForeignKey("sections.id"), nullable=True, index=True)
 
+    department_ref = relationship("Department", foreign_keys=[department_id])
+    section_ref = relationship("Section", foreign_keys=[section_id])
     faculty = relationship("User", foreign_keys=[faculty_id])
     enrollments = relationship("CourseEnrollment", back_populates="course", cascade="all, delete-orphan")
     attendance_records = relationship("AttendanceRecord", back_populates="course", cascade="all, delete-orphan")
@@ -319,3 +333,144 @@ class AcademicEvent(Base):
 
 
 
+
+
+# ======================= A1: ACADEMIC STRUCTURE =======================
+# `is_demo` marks rows created by the demo seed so they can be told apart from real data.
+
+ROOM_TYPES = ("LECTURE", "LAB")
+SESSION_TYPES = ("LECTURE", "LAB", "TUTORIAL")
+
+
+class Department(Base):
+    __tablename__ = "departments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(100), unique=True, nullable=False)
+    code = Column(String(20), unique=True, nullable=False)  # e.g. "CSE"
+    is_demo = Column(Boolean, default=False, nullable=False)
+
+    programs = relationship("Program", back_populates="department", cascade="all, delete-orphan")
+
+
+class Program(Base):
+    """A degree programme / batch, e.g. "B.Tech CSE"."""
+    __tablename__ = "programs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(150), nullable=False)
+    department_id = Column(Integer, ForeignKey("departments.id"), nullable=False, index=True)
+    duration_semesters = Column(Integer, nullable=False, default=8)
+    is_demo = Column(Boolean, default=False, nullable=False)
+
+    department = relationship("Department", back_populates="programs")
+    sections = relationship("Section", back_populates="program", cascade="all, delete-orphan")
+
+    __table_args__ = (UniqueConstraint("department_id", "name", name="uq_program_dept_name"),)
+
+
+class Section(Base):
+    __tablename__ = "sections"
+
+    id = Column(Integer, primary_key=True, index=True)
+    program_id = Column(Integer, ForeignKey("programs.id"), nullable=False, index=True)
+    semester = Column(Integer, nullable=False)
+    name = Column(String(50), nullable=False)  # e.g. "Sec-A"
+    student_strength = Column(Integer, nullable=False, default=0)
+    department_id = Column(Integer, ForeignKey("departments.id"), nullable=False, index=True)
+    is_demo = Column(Boolean, default=False, nullable=False)
+
+    program = relationship("Program", back_populates="sections")
+    department = relationship("Department")
+    students = relationship("User", foreign_keys="User.section_id", back_populates="section")
+
+    __table_args__ = (UniqueConstraint("program_id", "semester", "name", name="uq_section_program_sem_name"),)
+
+
+class Room(Base):
+    __tablename__ = "rooms"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String(50), unique=True, nullable=False)  # e.g. "LH-204"
+    building = Column(String(100), nullable=True)
+    capacity = Column(Integer, nullable=False)
+    room_type = Column(String(20), nullable=False, default="LECTURE")  # LECTURE | LAB
+    is_demo = Column(Boolean, default=False, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint("room_type IN ('LECTURE', 'LAB')", name="ck_room_type"),
+        CheckConstraint("capacity > 0", name="ck_room_capacity_positive"),
+    )
+
+
+class TimetablePeriod(Base):
+    """One teaching period in the weekly grid (admin-configurable).
+
+    day_of_week: 0 = Monday ... 6 = Sunday. Times are 24h "HH:MM" strings.
+    """
+    __tablename__ = "timetable_periods"
+
+    id = Column(Integer, primary_key=True, index=True)
+    day_of_week = Column(Integer, nullable=False)
+    period_no = Column(Integer, nullable=False)
+    start_time = Column(String(5), nullable=False)
+    end_time = Column(String(5), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("day_of_week", "period_no", name="uq_period_day_no"),
+        CheckConstraint("day_of_week BETWEEN 0 AND 6", name="ck_period_day_range"),
+    )
+
+
+class CourseOffering(Base):
+    """A course taught to one section by one faculty member (the scheduler's unit of work)."""
+    __tablename__ = "course_offerings"
+
+    id = Column(Integer, primary_key=True, index=True)
+    course_id = Column(Integer, ForeignKey("courses.id"), nullable=False, index=True)
+    section_id = Column(Integer, ForeignKey("sections.id"), nullable=False, index=True)
+    faculty_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    weekly_hours = Column(Integer, nullable=False, default=3)
+    session_type = Column(String(20), nullable=False, default="LECTURE")  # LECTURE | LAB | TUTORIAL
+    lab_block_size = Column(Integer, nullable=False, default=1)  # consecutive periods per LAB session
+    is_demo = Column(Boolean, default=False, nullable=False)
+
+    course = relationship("Course")
+    section = relationship("Section")
+    faculty = relationship("User", foreign_keys=[faculty_id])
+
+    __table_args__ = (
+        UniqueConstraint("course_id", "section_id", "session_type", name="uq_offering_course_section_type"),
+        CheckConstraint("session_type IN ('LECTURE', 'LAB', 'TUTORIAL')", name="ck_offering_session_type"),
+        CheckConstraint("weekly_hours > 0", name="ck_offering_hours_positive"),
+        CheckConstraint("lab_block_size >= 1", name="ck_offering_block_positive"),
+    )
+
+
+class FacultyUnavailability(Base):
+    __tablename__ = "faculty_unavailability"
+
+    id = Column(Integer, primary_key=True, index=True)
+    faculty_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    day_of_week = Column(Integer, nullable=False)
+    period_no = Column(Integer, nullable=False)
+    reason = Column(String(255), nullable=True)
+
+    faculty = relationship("User", foreign_keys=[faculty_id])
+
+    __table_args__ = (
+        UniqueConstraint("faculty_id", "day_of_week", "period_no", name="uq_unavail_faculty_slot"),
+    )
+
+
+class FacultyPreference(Base):
+    __tablename__ = "faculty_preferences"
+
+    id = Column(Integer, primary_key=True, index=True)
+    faculty_id = Column(Integer, ForeignKey("users.id"), nullable=False, unique=True)
+    max_hours_per_day = Column(Integer, nullable=True)
+    max_hours_per_week = Column(Integer, nullable=True)
+    # List of {"day_of_week": int, "period_no": int} the faculty would like to teach in.
+    preferred_slots = Column(JSON, nullable=True)
+
+    faculty = relationship("User", foreign_keys=[faculty_id])

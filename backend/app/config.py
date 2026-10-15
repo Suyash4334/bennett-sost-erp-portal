@@ -37,3 +37,11 @@ def database_url() -> str:
     return os.environ.get(
         "ERP_DATABASE_URL", f"sqlite:///{os.path.join(_BACKEND_DIR, 'erp_portal.db')}"
     )
+
+
+def seed_demo_enabled() -> bool:
+    """Demo academic data (rooms, demo offerings...) is seeded unless ERP_SEED_DEMO=false.
+
+    Defaults to off in production.
+    """
+    return env_flag("ERP_SEED_DEMO", default=not is_production())

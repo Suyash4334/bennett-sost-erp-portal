@@ -1,8 +1,9 @@
 import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from .database import engine, Base
+from .migrate import prepare_database
 from .seed import seed_database
+from .seed_academic import seed_academic_structure
 from .routers import (
     auth, appointments, slots, users, schedule, attendance,
     submissions, communication, faculty_hr, gradebook, notifications,
@@ -10,9 +11,10 @@ from .routers import (
 )
 
 # Initialize database schema & seed
-Base.metadata.create_all(bind=engine)
+prepare_database()  # create/stamp/upgrade the schema with Alembic
 try:
     seed_database()
+    seed_academic_structure()
 except Exception as e:
     print(f"Database seed notice: {e}")
 
