@@ -165,8 +165,10 @@ def submit_assignment(
         assignment_id=assignment_id,
         student_id=current_user.id,
         submission_text=data.submission_text,
-        attachment_name=data.attachment_name or f"{current_user.identifier}_Submission.pdf",
-        attachment_url=data.attachment_url or "https://storage.college.edu/submissions/doc104.pdf",
+        # B-10 FIX: Do not inject a fake placeholder URL. Keep attachment fields null
+        # if the student didn't provide them — faculty will see "No attachment" instead of a broken link.
+        attachment_name=data.attachment_name or None,
+        attachment_url=data.attachment_url or None,
         status=status_str,
         submitted_at=now
     )

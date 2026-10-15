@@ -408,6 +408,14 @@ def admin_review_faculty_leave(
     if not leave:
         raise HTTPException(status_code=404, detail="Faculty leave record not found")
 
+    # B-13 FIX: Validate the status value against the allowed enum before persisting.
+    allowed_review_statuses = {"APPROVED", "REJECTED"}
+    if req.status not in allowed_review_statuses:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid leave status '{req.status}'. Allowed values: {sorted(allowed_review_statuses)}"
+        )
+
     leave.status = req.status
     leave.admin_remarks = req.admin_remarks
     leave.reviewed_by = current_user.id

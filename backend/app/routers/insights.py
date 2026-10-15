@@ -17,29 +17,44 @@ router = APIRouter(prefix="/api/insights", tags=["Intelligent ERP Academic Insig
 
 @router.get("/attendance-risk", response_model=List[AttendanceRiskItem])
 def get_attendance_risk_analysis(
+    student_id: Optional[int] = None,  # B-07 FIX: Admin must supply this
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role != "student" and current_user.role != "admin":
+    if current_user.role == "admin":
+        # B-07 FIX: Admin must provide a student_id to look up the right student.
+        if not student_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Admins must supply a student_id query parameter to view attendance risk."
+            )
+        target_student = db.query(User).filter(User.id == student_id, User.role == "student").first()
+        if not target_student:
+            raise HTTPException(status_code=404, detail="Student not found.")
+        effective_student_id = student_id
+    elif current_user.role == "student":
+        effective_student_id = current_user.id
+    else:
         raise HTTPException(status_code=403, detail="Attendance risk analysis is available for students and administrators.")
 
-    student_id = current_user.id
-    enrollments = db.query(CourseEnrollment).filter(CourseEnrollment.student_id == student_id).all()
+    enrollments = db.query(CourseEnrollment).filter(CourseEnrollment.student_id == effective_student_id).all()
     course_ids = [e.course_id for e in enrollments]
     courses = db.query(Course).filter(Course.id.in_(course_ids)).all()
     if not courses:
-        courses = db.query(Course).filter(Course.department == current_user.department).all()
+        courses = db.query(Course).filter(
+            Course.department == (target_student if current_user.role == "admin" else current_user).department
+        ).all()
 
     risk_list = []
     for c in courses:
         held = db.query(AttendanceRecord).filter(
             AttendanceRecord.course_id == c.id,
-            AttendanceRecord.student_id == student_id
+            AttendanceRecord.student_id == effective_student_id
         ).count()
 
         attended = db.query(AttendanceRecord).filter(
             AttendanceRecord.course_id == c.id,
-            AttendanceRecord.student_id == student_id,
+            AttendanceRecord.student_id == effective_student_id,
             AttendanceRecord.status.in_(["PRESENT", "LATE"])
         ).count()
 
@@ -109,13 +124,15 @@ def get_faculty_recommendations(
             Submission.status.in_(["SUBMITTED", "LATE"])
         ).count()
 
+        # B-14 FIX: Use canonical workload labels that match admin_management (OPTIMAL/MODERATE/HEAVY)
+        # instead of the inconsistent AVAILABLE/MODERATE/BUSY set.
         score = (classes_count * 1.5) + (pending_grades * 1.2)
         if score > 25:
-            workload_status = "BUSY"
+            workload_status = "HEAVY"
         elif score > 15:
             workload_status = "MODERATE"
         else:
-            workload_status = "AVAILABLE"
+            workload_status = "OPTIMAL"
 
         match_reason = f"Specialist in {f.specialization or f.department} with {slots_count} active weekly consultation slots."
         if subject_query and subject_query.lower() in (f.specialization or "").lower():
@@ -141,13 +158,24 @@ def get_faculty_recommendations(
 
 @router.get("/deadline-prioritization")
 def get_prioritized_deadlines(
+    student_id: Optional[int] = None,  # B-08 FIX: Admin must supply this
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role != "student":
+    # B-08 FIX: Allow admins to view any student's deadlines by supplying student_id.
+    if current_user.role == "admin":
+        if not student_id:
+            raise HTTPException(status_code=400, detail="Admins must supply a student_id query parameter.")
+        target = db.query(User).filter(User.id == student_id, User.role == "student").first()
+        if not target:
+            raise HTTPException(status_code=404, detail="Student not found.")
+        effective_student_id = student_id
+    elif current_user.role == "student":
+        effective_student_id = current_user.id
+    else:
         raise HTTPException(status_code=403, detail="Deadline prioritization is for student accounts.")
 
-    enrollments = db.query(CourseEnrollment).filter(CourseEnrollment.student_id == current_user.id).all()
+    enrollments = db.query(CourseEnrollment).filter(CourseEnrollment.student_id == effective_student_id).all()
     c_ids = [e.course_id for e in enrollments]
 
     assignments = db.query(Assignment).filter(Assignment.course_id.in_(c_ids)).all()
@@ -161,7 +189,7 @@ def get_prioritized_deadlines(
     for a in assignments:
         sub = db.query(Submission).filter(
             Submission.assignment_id == a.id,
-            Submission.student_id == current_user.id
+            Submission.student_id == effective_student_id
         ).first()
 
         is_completed = sub is not None

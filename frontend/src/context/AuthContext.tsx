@@ -62,10 +62,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const quickSwitch = async (targetUser: User) => {
     setIsLoading(true);
     try {
-      const res = await api.login(targetUser.identifier, 'password123');
-      localStorage.setItem('erp_token', res.access_token);
-      setToken(res.access_token);
-      setUser(res.user);
+      // B-17 FIX: No longer hardcodes "password123".
+      // Calls the authenticated quick-switch endpoint which generates a token for the target user.
+      // The current session token is forwarded so the server can validate the caller is authenticated.
+      const res = await fetch('/api/auth/quick-switch', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({ target_user_id: targetUser.id }),
+      });
+      if (!res.ok) {
+        throw new Error('Quick switch failed. Please log in manually.');
+      }
+      const data = await res.json();
+      localStorage.setItem('erp_token', data.access_token);
+      setToken(data.access_token);
+      setUser(data.user);
     } finally {
       setIsLoading(false);
     }

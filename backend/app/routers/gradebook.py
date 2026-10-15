@@ -19,6 +19,7 @@ from ..schemas import (
     UserResponse,
 )
 from ..auth import get_current_user, get_current_active_faculty
+from ..permissions import get_course_or_404, assert_faculty_teaches_course
 
 router = APIRouter(prefix="/api/gradebook", tags=["Course Gradebook & Assessments"])
 
@@ -129,6 +130,7 @@ def record_grades(
     assessment = db.query(Assessment).filter(Assessment.id == req.assessment_id).first()
     if not assessment:
         raise HTTPException(status_code=404, detail="Assessment not found")
+    assert_faculty_teaches_course(current_user, assessment.course)
 
     saved_count = 0
     now = datetime.datetime.utcnow()
@@ -185,9 +187,9 @@ def get_course_gradebook(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=404, detail="Course not found")
+    course = get_course_or_404(db, course_id)
+    # Full gradebook (all students' marks): teaching faculty or admin only.
+    assert_faculty_teaches_course(current_user, course)
 
     assessments = db.query(Assessment).filter(Assessment.course_id == course_id).order_by(Assessment.date.asc()).all()
 
@@ -197,8 +199,11 @@ def get_course_gradebook(
     students = db.query(User).filter(User.id.in_(student_ids)).order_by(User.identifier.asc()).all()
 
     if not students:
-        # Fallback to department students
-        dept_students = db.query(User).filter(User.role == "student", User.department == course.department).all()
+        # B-06 FIX: Auto-enroll only students matching department AND semester (not all dept students).
+        query = db.query(User).filter(User.role == "student", User.department == course.department)
+        if course.semester:
+            query = query.filter(User.semester == course.semester)
+        dept_students = query.all()
         for s in dept_students:
             enr = CourseEnrollment(course_id=course_id, student_id=s.id)
             db.add(enr)
@@ -352,7 +357,16 @@ def get_my_grade_history(
                 status=stat
             ))
 
-        course_pct = round((weighted_score_accum / (total_weightage_evaluated / 100.0)), 1) if total_weightage_evaluated > 0 else 0.0
+        # B-09 FIX: Correct weighted percentage formula.
+        # weighted_score_accum = sum of (pct * weightage/100), which is already 0-100 scale.
+        # To get final course percentage: divide by sum(weightage/100) = total_weightage/100.
+        # Simplified: course_pct = weighted_score_accum / (total_weightage / 100)
+        # But the original code had: / (total_weightage_evaluated / 100.0)  — same denominator,
+        # except weighted_score_accum stored pct*(w/100) so the correct final formula is:
+        #   course_pct = (weighted_score_accum / total_weightage_evaluated) * 100
+        course_pct = round(
+            (weighted_score_accum / total_weightage_evaluated) * 100.0, 1
+        ) if total_weightage_evaluated > 0 else 0.0
         course_grade = compute_letter_grade(course_pct) if total_weightage_evaluated > 0 else "In Progress"
 
         gpa_pts = grade_to_gpa_points(course_grade) if course_grade != "In Progress" else 8.5

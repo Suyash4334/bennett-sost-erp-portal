@@ -6,6 +6,7 @@ from ..database import get_db
 from ..models import User, Appointment, Notice, Slot
 from ..schemas import UserResponse, NoticeResponse, ERPStats
 from ..auth import get_current_user
+from ..permissions import require_admin, require_faculty_or_admin
 
 router = APIRouter(prefix="/api/users", tags=["Users & ERP Info"])
 
@@ -13,6 +14,8 @@ router = APIRouter(prefix="/api/users", tags=["Users & ERP Info"])
 def get_faculty_directory(
     department: Optional[str] = None,
     search: Optional[str] = None,
+    # B-19 FIX: Require authentication so anonymous users cannot enumerate all faculty.
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     query = db.query(User).filter(User.role == "faculty")
@@ -36,6 +39,8 @@ def get_students_directory(
     department: Optional[str] = None,
     semester: Optional[int] = None,
     search: Optional[str] = None,
+    # Student directory: faculty and admin only (students must not enumerate classmates).
+    current_user: User = Depends(require_faculty_or_admin),
     db: Session = Depends(get_db)
 ):
     query = db.query(User).filter(User.role == "student")
@@ -57,7 +62,10 @@ def get_students_directory(
     return query.order_by(User.identifier.asc()).all()
 
 @router.get("/stats", response_model=ERPStats)
-def get_erp_stats(db: Session = Depends(get_db)):
+def get_erp_stats(
+    admin: User = Depends(require_admin),
+    db: Session = Depends(get_db)
+):
     total_faculty = db.query(User).filter(User.role == "faculty").count()
     total_students = db.query(User).filter(User.role == "student").count()
     total_appointments = db.query(Appointment).count()

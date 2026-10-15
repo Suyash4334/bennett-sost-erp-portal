@@ -71,7 +71,7 @@ export const api = {
   },
 
   async getDemoUsers() {
-    const res = await fetch(`${API_BASE}/auth/demo-users`);
+    const res = await fetch(`${API_BASE}/auth/demo-users`, { headers: getAuthHeaders() });
     return handleResponse<any[]>(res);
   },
 

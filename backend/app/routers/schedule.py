@@ -6,6 +6,7 @@ from ..database import get_db
 from ..models import User, ScheduleItem, Appointment, Course
 from ..schemas import ScheduleItemCreate, ScheduleItemResponse
 from ..auth import get_current_user
+from ..permissions import require_faculty_or_admin
 
 router = APIRouter(prefix="/api/schedule", tags=["Daily Schedule & Timetable"])
 
@@ -116,7 +117,7 @@ def get_today_schedule(
 @router.post("/", response_model=ScheduleItemResponse)
 def create_schedule_item(
     item_in: ScheduleItemCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_faculty_or_admin),
     db: Session = Depends(get_db)
 ):
     item = ScheduleItem(
@@ -138,7 +139,7 @@ def create_schedule_item(
 @router.delete("/{item_id}")
 def delete_schedule_item(
     item_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_faculty_or_admin),
     db: Session = Depends(get_db)
 ):
     item = db.query(ScheduleItem).filter(ScheduleItem.id == item_id).first()

@@ -622,5 +622,7 @@ Token.update_forward_refs()
 AssessmentResponse.update_forward_refs()
 GradeRecordResponse.update_forward_refs()
 CourseResponse.update_forward_refs()
+# B-20 FIX: MessageResponse references UserResponse and CourseResponse — must be resolved.
+MessageResponse.update_forward_refs()
 
 

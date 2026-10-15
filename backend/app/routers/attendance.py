@@ -2,7 +2,7 @@ from typing import List, Optional
 import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, case
 from ..database import get_db
 from ..models import User, Course, CourseEnrollment, AttendanceRecord
 from ..schemas import (
@@ -14,6 +14,11 @@ from ..schemas import (
     AttendanceSubjectSummary,
 )
 from ..auth import get_current_user, get_current_active_faculty
+from ..permissions import (
+    get_course_or_404,
+    assert_faculty_teaches_course,
+    assert_course_member,
+)
 
 router = APIRouter(prefix="/api/attendance", tags=["Attendance Management"])
 
@@ -38,20 +43,24 @@ def get_course_roster_for_attendance(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    course = db.query(Course).filter(Course.id == course_id).first()
-    if not course:
-        raise HTTPException(status_code=404, detail="Course not found")
+    course = get_course_or_404(db, course_id)
+    # Only the teaching faculty (or an admin) may see/mark a roster.
+    assert_faculty_teaches_course(current_user, course)
 
     enrollments = db.query(CourseEnrollment).filter(CourseEnrollment.course_id == course_id).all()
     student_ids = [e.student_id for e in enrollments]
     students = db.query(User).filter(User.id.in_(student_ids)).order_by(User.identifier.asc()).all()
 
-    # If no enrollments exist yet, let's auto-enroll students of matching department and semester
+    # B-06 FIX: Auto-enroll only students of matching department AND semester.
     if not students:
-        dept_students = db.query(User).filter(
+        query = db.query(User).filter(
             User.role == "student",
-            User.department == course.department
-        ).all()
+            User.department == course.department,
+        )
+        # If the course has a semester, restrict auto-enroll to that semester's students.
+        if course.semester:
+            query = query.filter(User.semester == course.semester)
+        dept_students = query.all()
         for s in dept_students:
             enr = CourseEnrollment(course_id=course_id, student_id=s.id)
             db.add(enr)
@@ -106,18 +115,19 @@ def take_attendance(
     current_user: User = Depends(get_current_active_faculty),
     db: Session = Depends(get_db)
 ):
-    course = db.query(Course).filter(Course.id == req.course_id).first()
-    if not course:
-        raise HTTPException(status_code=404, detail="Course not found")
+    course = get_course_or_404(db, req.course_id)
+    assert_faculty_teaches_course(current_user, course)
 
     saved_count = 0
     for item in req.records:
-        # Check if record already exists for this date, course, student, and session
+        # B-18 FIX: Include time_slot in the upsert key so that two sessions with
+        # the same title but different time slots on the same day don't overwrite each other.
         existing = db.query(AttendanceRecord).filter(
             AttendanceRecord.course_id == req.course_id,
             AttendanceRecord.student_id == item.student_id,
             AttendanceRecord.date == req.date,
-            AttendanceRecord.session_title == req.session_title
+            AttendanceRecord.session_title == req.session_title,
+            AttendanceRecord.time_slot == req.time_slot,
         ).first()
 
         if existing:
@@ -152,14 +162,17 @@ def get_course_attendance_history(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    course = get_course_or_404(db, course_id)
+    assert_course_member(db, current_user, course)
+
     records = db.query(
         AttendanceRecord.date,
         AttendanceRecord.session_title,
         AttendanceRecord.time_slot,
         func.count(AttendanceRecord.id).label("total_marked"),
-        func.sum(func.case((AttendanceRecord.status == "PRESENT", 1), else_=0)).label("present_count"),
-        func.sum(func.case((AttendanceRecord.status == "ABSENT", 1), else_=0)).label("absent_count"),
-        func.sum(func.case((AttendanceRecord.status == "LATE", 1), else_=0)).label("late_count")
+        func.sum(case((AttendanceRecord.status == "PRESENT", 1), else_=0)).label("present_count"),
+        func.sum(case((AttendanceRecord.status == "ABSENT", 1), else_=0)).label("absent_count"),
+        func.sum(case((AttendanceRecord.status == "LATE", 1), else_=0)).label("late_count")
     ).filter(
         AttendanceRecord.course_id == course_id
     ).group_by(
@@ -188,8 +201,9 @@ def get_student_attendance_summary(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    # B-15 FIX: Updated error message to accurately reflect both student and admin access.
     if current_user.role != "student" and current_user.role != "admin":
-        raise HTTPException(status_code=403, detail="Only students can access this attendance summary")
+        raise HTTPException(status_code=403, detail="Only students and administrators can access this attendance summary")
 
     student_id = current_user.id
 
@@ -264,3 +278,4 @@ def get_student_attendance_summary(
         subjects=subject_summaries,
         recent_records=recent_recs
     )
+

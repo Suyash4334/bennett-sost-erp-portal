@@ -9,7 +9,15 @@ from ..auth import get_current_user
 router = APIRouter(prefix="/api/slots", tags=["Faculty Availability Slots"])
 
 @router.get("/faculty/{faculty_id}", response_model=List[SlotResponse])
-def get_faculty_slots(faculty_id: int, db: Session = Depends(get_db)):
+def get_faculty_slots(
+    faculty_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    # Any logged-in user may see a faculty member's bookable slots (students book them).
+    faculty = db.query(User).filter(User.id == faculty_id, User.role == "faculty").first()
+    if not faculty:
+        raise HTTPException(status_code=404, detail="Faculty member not found")
     slots = db.query(Slot).filter(Slot.faculty_id == faculty_id, Slot.is_active == True).all()
     return slots
 

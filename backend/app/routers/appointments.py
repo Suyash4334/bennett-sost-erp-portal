@@ -1,5 +1,6 @@
 import random
-from typing import List, Optional
+import datetime as _dt
+from typing import Dict, List, Optional, Set
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from ..database import get_db
@@ -9,9 +10,41 @@ from ..auth import get_current_user
 
 router = APIRouter(prefix="/api/appointments", tags=["Appointments"])
 
-def generate_appointment_code():
-    rand_num = random.randint(1000, 9999)
-    return f"APP-2026-{rand_num}"
+# Allowed status transitions. REJECTED / COMPLETED / CANCELLED are final.
+ALLOWED_TRANSITIONS: Dict[str, Set[str]] = {
+    "PENDING": {"APPROVED", "REJECTED", "CANCELLED"},
+    "APPROVED": {"COMPLETED", "CANCELLED"},
+    "REJECTED": set(),
+    "COMPLETED": set(),
+    "CANCELLED": set(),
+}
+
+
+def assert_valid_transition(app: Appointment, new_status: str) -> None:
+    """Raise 400/409 unless moving `app` to `new_status` is allowed."""
+    if new_status not in ALLOWED_TRANSITIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Invalid status '{new_status}'. Allowed: {sorted(ALLOWED_TRANSITIONS)}",
+        )
+    if new_status not in ALLOWED_TRANSITIONS.get(app.status, set()):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot change an appointment from {app.status} to {new_status}.",
+        )
+
+def generate_appointment_code(db: Session) -> str:
+    """
+    B-03 FIX: Generate a unique appointment code with collision retry.
+    B-16 FIX: Use the actual current year instead of hardcoded 2026.
+    """
+    year = _dt.datetime.utcnow().year
+    for _ in range(10):  # max 10 retries
+        rand_num = random.randint(1000, 99999)
+        code = f"APP-{year}-{rand_num}"
+        if not db.query(Appointment).filter(Appointment.appointment_code == code).first():
+            return code
+    raise HTTPException(status_code=500, detail="Could not generate a unique appointment code. Please try again.")
 
 @router.get("/my", response_model=List[AppointmentResponse])
 def get_my_appointments(
@@ -79,7 +112,7 @@ def book_appointment(
         default_venue = f"{faculty.department} Department Lab"
 
     new_app = Appointment(
-        appointment_code=generate_appointment_code(),
+        appointment_code=generate_appointment_code(db),
         student_id=current_user.id,
         faculty_id=faculty.id,
         slot_id=req.slot_id,
@@ -110,14 +143,17 @@ def update_appointment_status(
     if not app:
         raise HTTPException(status_code=404, detail="Appointment not found")
 
+    new_status = req.status.strip().upper()
+
     if current_user.role == "faculty" and app.faculty_id != current_user.id:
         raise HTTPException(status_code=403, detail="You can only update appointments scheduled with you")
     elif current_user.role == "student":
-        # Students can only cancel pending appointments
-        if req.status != "CANCELLED" or app.student_id != current_user.id:
+        # Students can only cancel their own appointments
+        if new_status != "CANCELLED" or app.student_id != current_user.id:
             raise HTTPException(status_code=403, detail="Students can only cancel their own appointments")
 
-    app.status = req.status.upper()
+    assert_valid_transition(app, new_status)
+    app.status = new_status
     if req.faculty_remarks is not None:
         app.faculty_remarks = req.faculty_remarks
     if req.cabin_or_link is not None:
@@ -137,9 +173,13 @@ def cancel_appointment(
     if not app:
         raise HTTPException(status_code=404, detail="Appointment not found")
 
+    # B-04 / B-11 FIX: Both students and faculty must own the appointment to cancel it.
     if current_user.role == "student" and app.student_id != current_user.id:
         raise HTTPException(status_code=403, detail="Cannot cancel another student's appointment")
+    if current_user.role == "faculty" and app.faculty_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Cannot cancel an appointment not scheduled with you")
 
+    assert_valid_transition(app, "CANCELLED")
     app.status = "CANCELLED"
     db.commit()
     return {"message": "Appointment cancelled successfully", "id": appointment_id}

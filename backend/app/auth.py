@@ -7,12 +7,31 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 from .database import get_db
+from .config import is_production
 from .models import User
 from .schemas import TokenData
 
-SECRET_KEY = "erp-university-super-secret-key-change-in-prod-academic-portal"
+# B-01 FIX: Load secret from environment variable. Never hardcode in source.
+# In production (ERP_ENV=production) a missing secret is a startup error;
+# in development we fall back to an insecure key and warn loudly.
+_DEFAULT_DEV_SECRET = "erp-dev-only-insecure-key-set-ERP_SECRET_KEY-in-production"
+SECRET_KEY = os.environ.get("ERP_SECRET_KEY") or _DEFAULT_DEV_SECRET
+if SECRET_KEY == _DEFAULT_DEV_SECRET:
+    if is_production():
+        raise RuntimeError(
+            "ERP_SECRET_KEY must be set when ERP_ENV=production. "
+            "Generate one with: python -c \"import secrets; print(secrets.token_urlsafe(48))\""
+        )
+    import warnings
+    warnings.warn(
+        "WARNING: ERP_SECRET_KEY is not set. Using insecure development default. "
+        "Set ERP_SECRET_KEY environment variable before deploying to production.",
+        RuntimeWarning,
+        stacklevel=2,
+    )
+
 ALGORITHM = "HS256"
-ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24 # 24 hours
+ACCESS_TOKEN_EXPIRE_MINUTES = 60 * 24  # 24 hours
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/token", auto_error=False)
 

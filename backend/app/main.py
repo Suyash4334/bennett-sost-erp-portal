@@ -1,3 +1,4 @@
+import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from .database import engine, Base
@@ -40,13 +41,27 @@ An enterprise-grade, role-based REST API powering a university academic ecosyste
     },
 )
 
-# CORS middleware for development and deployment
+# B-05 FIX: CORS must not use wildcard origins when allow_credentials=True.
+# Load allowed origins from ERP_ALLOWED_ORIGINS env var (comma-separated) or default to localhost dev origins.
+_origins_env = os.environ.get("ERP_ALLOWED_ORIGINS", "")
+if _origins_env.strip():
+    ALLOWED_ORIGINS = [o.strip() for o in _origins_env.split(",") if o.strip()]
+else:
+    # Development defaults — tighten this for production
+    ALLOWED_ORIGINS = [
+        "http://localhost:5173",
+        "http://localhost:3000",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+    ]
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
 # Register AI Agent Meta Router (Must precede generic frontend handlers)
@@ -68,13 +83,14 @@ app.include_router(calendar.router)
 app.include_router(admin_management.router)
 app.include_router(insights.router)
 
-import os
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse
 
 @app.get("/api/health")
 def health_check():
-    return {"status": "healthy", "timestamp": "2026-08-27T19:20:00Z"}
+    # B-12 FIX: Return real current timestamp instead of hardcoded stale value.
+    import datetime as _dt
+    return {"status": "healthy", "timestamp": _dt.datetime.utcnow().isoformat() + "Z"}
 
 # Serve frontend build if dist exists
 dist_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "dist"))
