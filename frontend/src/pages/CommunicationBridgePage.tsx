@@ -16,11 +16,17 @@ import {
   Filter,
   Sparkles,
   ArrowRight,
-  ShieldAlert
+  ShieldAlert,
+  Mail,
+  ExternalLink
 } from 'lucide-react';
+import { OutlookMailHub, buildOutlookWebComposeUrl } from '../components/OutlookMailHub';
 
-export const CommunicationBridgePage: React.FC = () => {
+export const CommunicationBridgePage: React.FC<{ initialView?: 'threads' | 'outlook' }> = ({
+  initialView = 'threads',
+}) => {
   const { user, role } = useAuth();
+  const [activeBridgeView, setActiveBridgeView] = useState<'threads' | 'outlook'>(initialView);
   const [threads, setThreads] = useState<CommunicationMessage[]>([]);
   const [selectedThreadId, setSelectedThreadId] = useState<number | null>(null);
   const [activeThreadDetail, setActiveThreadDetail] = useState<ThreadDetail | null>(null);
@@ -81,6 +87,10 @@ export const CommunicationBridgePage: React.FC = () => {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    setActiveBridgeView(initialView);
+  }, [initialView]);
 
   useEffect(() => {
     loadThreads();
@@ -234,7 +244,42 @@ export const CommunicationBridgePage: React.FC = () => {
           </div>
         </div>
 
-        {/* Filter Toolbar */}
+        {/* Bridge Mode Switcher: Academic Doubt Threads vs Microsoft Outlook 365 */}
+        <div className="px-4 py-2.5 bg-[#121C33] border-b border-slate-700 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveBridgeView('threads')}
+              className={`px-3.5 py-1.5 rounded font-bold inline-flex items-center gap-1.5 transition ${
+                activeBridgeView === 'threads'
+                  ? 'bg-[#C59B27] text-[#0E1726] shadow'
+                  : 'bg-white/10 text-slate-200 hover:bg-white/20'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Academic Doubt Threads &amp; Circulars</span>
+            </button>
+            <button
+              type="button"
+              data-testid="bridge-outlook-tab-btn"
+              onClick={() => setActiveBridgeView('outlook')}
+              className={`px-3.5 py-1.5 rounded font-bold inline-flex items-center gap-1.5 transition ${
+                activeBridgeView === 'outlook'
+                  ? 'bg-[#0078D4] text-white shadow'
+                  : 'bg-white/10 text-sky-200 hover:bg-white/20'
+              }`}
+            >
+              <Mail className="w-3.5 h-3.5" />
+              <span>Microsoft Outlook Mail &amp; Contact Exchange</span>
+            </button>
+          </div>
+          <span className="text-[10px] font-mono text-sky-300 hidden sm:inline">
+            Outlook 365 SSO + Direct Contact Sharing Enabled
+          </span>
+        </div>
+
+        {activeBridgeView === 'threads' && (
+        /* Filter Toolbar */
         <div className="p-3 bg-slate-50 border-b border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto">
             <span className="text-[10px] font-bold text-slate-500 uppercase mr-1">Filter:</span>
@@ -269,9 +314,13 @@ export const CommunicationBridgePage: React.FC = () => {
             />
           </div>
         </div>
+        )}
       </div>
 
-      {/* Main Bridge Split View: Thread Inbox (Left) & Chat Conversation (Right) */}
+      {activeBridgeView === 'outlook' ? (
+        <OutlookMailHub onMessageSent={loadThreads} />
+      ) : (
+      /* Main Bridge Split View: Thread Inbox (Left) & Chat Conversation (Right) */
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 min-h-[550px]">
         {/* Left 5 Cols: Thread List */}
         <div className="lg:col-span-5 bg-white border border-slate-300 rounded shadow-sm overflow-hidden flex flex-col">
@@ -364,8 +413,8 @@ export const CommunicationBridgePage: React.FC = () => {
           {selectedThreadId && activeThreadDetail ? (
             <div className="flex flex-col h-full">
               {/* Thread Header */}
-              <div className="bg-[#1B2A4A] text-white p-4 border-b-2 border-[#C59B27] flex items-center justify-between gap-2 shrink-0">
-                <div className="min-w-0">
+              <div className="bg-[#1B2A4A] text-white p-4 border-b-2 border-[#C59B27] flex flex-wrap items-center justify-between gap-2 shrink-0">
+                <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     {activeThreadDetail.parent.course && (
                       <span className="bg-[#6B1D2F] text-white font-mono text-[10px] font-bold px-2 py-0.5 rounded">
@@ -380,6 +429,23 @@ export const CommunicationBridgePage: React.FC = () => {
                     {activeThreadDetail.parent.subject}
                   </h3>
                 </div>
+                <a
+                  href={buildOutlookWebComposeUrl(
+                    (activeThreadDetail.parent.sender_id === user?.id
+                      ? activeThreadDetail.parent.receiver?.email
+                      : activeThreadDetail.parent.sender?.email) || '',
+                    `Re: ${activeThreadDetail.parent.subject}`,
+                    `\n\n--- Bennett ERP Doubt Thread ---\n${activeThreadDetail.parent.content}`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1.5 bg-[#0078D4] hover:bg-[#005A9E] text-white text-[11px] font-bold rounded inline-flex items-center gap-1.5 shrink-0 shadow-xs"
+                  title="Continue this doubt thread in Microsoft Outlook"
+                >
+                  <Mail className="w-3.5 h-3.5" />
+                  <span>Continue in Outlook</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
 
               {/* Message Feed */}
@@ -487,6 +553,7 @@ export const CommunicationBridgePage: React.FC = () => {
           )}
         </div>
       </div>
+      )}
 
       {/* Student Ask Academic Doubt Modal */}
       {isDoubtModalOpen && (

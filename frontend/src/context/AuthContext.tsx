@@ -10,7 +10,6 @@ interface AuthContextType {
   isLoading: boolean;
   login: (identifier: string, pass: string) => Promise<void>;
   logout: () => void;
-  quickSwitch: (user: User) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -26,11 +25,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (storedToken) {
         try {
           const me = await api.getMe();
+          localStorage.setItem('erp_user', JSON.stringify(me));
           setUser(me);
           setToken(storedToken);
         } catch (err) {
           console.error('Session expired or invalid:', err);
           localStorage.removeItem('erp_token');
+          localStorage.removeItem('erp_user');
           setToken(null);
           setUser(null);
         }
@@ -42,47 +43,18 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, []);
 
   const login = async (identifier: string, pass: string) => {
-    setIsLoading(true);
-    try {
-      const res = await api.login(identifier, pass);
-      localStorage.setItem('erp_token', res.access_token);
-      setToken(res.access_token);
-      setUser(res.user);
-    } finally {
-      setIsLoading(false);
-    }
+    const res = await api.login(identifier, pass);
+    localStorage.setItem('erp_token', res.access_token);
+    localStorage.setItem('erp_user', JSON.stringify(res.user));
+    setToken(res.access_token);
+    setUser(res.user);
   };
 
   const logout = () => {
     localStorage.removeItem('erp_token');
+    localStorage.removeItem('erp_user');
     setToken(null);
     setUser(null);
-  };
-
-  const quickSwitch = async (targetUser: User) => {
-    setIsLoading(true);
-    try {
-      // B-17 FIX: No longer hardcodes "password123".
-      // Calls the authenticated quick-switch endpoint which generates a token for the target user.
-      // The current session token is forwarded so the server can validate the caller is authenticated.
-      const res = await fetch('/api/auth/quick-switch', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({ target_user_id: targetUser.id }),
-      });
-      if (!res.ok) {
-        throw new Error('Quick switch failed. Please log in manually.');
-      }
-      const data = await res.json();
-      localStorage.setItem('erp_token', data.access_token);
-      setToken(data.access_token);
-      setUser(data.user);
-    } finally {
-      setIsLoading(false);
-    }
   };
 
   return (
@@ -95,7 +67,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isLoading,
         login,
         logout,
-        quickSwitch,
       }}
     >
       {children}

@@ -11,6 +11,8 @@ import {
   StudentAttendanceSummary,
   Assignment,
   Submission,
+  AssignmentRosterOverview,
+  AuditLogItem,
   CommunicationMessage,
   ThreadDetail,
   FacultyAttendanceRecord,
@@ -70,16 +72,21 @@ export const api = {
     return handleResponse<User>(res);
   },
 
-  async getDemoUsers() {
-    const res = await fetch(`${API_BASE}/auth/demo-users`, { headers: getAuthHeaders() });
-    return handleResponse<any[]>(res);
-  },
-
   // Appointments
-  async getMyAppointments(status?: string) {
-    const url = status && status !== 'ALL'
-      ? `${API_BASE}/appointments/my?status_filter=${status}`
-      : `${API_BASE}/appointments/my`;
+  async getMyAppointments(
+    status?: string,
+    opts?: { year?: number | null; batch?: string; course_id?: number | null; search?: string; sort_by?: string; order?: 'asc' | 'desc' }
+  ) {
+    const params = new URLSearchParams();
+    if (status && status !== 'ALL') params.append('status_filter', status);
+    if (opts?.year) params.append('year', String(opts.year));
+    if (opts?.batch) params.append('batch', opts.batch);
+    if (opts?.course_id) params.append('course_id', String(opts.course_id));
+    if (opts?.search) params.append('search', opts.search);
+    if (opts?.sort_by) params.append('sort_by', opts.sort_by);
+    if (opts?.order) params.append('order', opts.order);
+    const qs = params.toString();
+    const url = qs ? `${API_BASE}/appointments/my?${qs}` : `${API_BASE}/appointments/my`;
     const res = await fetch(url, {
       headers: getAuthHeaders(),
     });
@@ -182,10 +189,19 @@ export const api = {
     return handleResponse<User[]>(res);
   },
 
-  async getStudentList(department?: string, search?: string) {
+  async getStudentList(
+    department?: string,
+    search?: string,
+    opts?: { year?: number | null; batch?: string; course_id?: number | null; sort_by?: string; order?: 'asc' | 'desc' }
+  ) {
     const params = new URLSearchParams();
     if (department && department !== 'All Departments') params.append('department', department);
     if (search) params.append('search', search);
+    if (opts?.year) params.append('year', String(opts.year));
+    if (opts?.batch) params.append('batch', opts.batch);
+    if (opts?.course_id) params.append('course_id', String(opts.course_id));
+    if (opts?.sort_by) params.append('sort_by', opts.sort_by);
+    if (opts?.order) params.append('order', opts.order);
     const res = await fetch(`${API_BASE}/users/students?${params.toString()}`, {
       headers: getAuthHeaders(),
     });
@@ -206,11 +222,57 @@ export const api = {
     return handleResponse<Notice[]>(res);
   },
 
+  async createNotice(data: {
+    title: string;
+    category?: string;
+    date?: string;
+    content: string;
+    is_pinned?: boolean;
+    target_role?: string;
+    department?: string;
+  }) {
+    const res = await fetch(`${API_BASE}/users/notices`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(data),
+    });
+    return handleResponse<Notice>(res);
+  },
+
+  async deleteNotice(id: number) {
+    const res = await fetch(`${API_BASE}/users/notices/${id}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+    return handleResponse<{ message: string; id: number }>(res);
+  },
+
+  async updateMyProfile(data: {
+    phone?: string;
+    specialization?: string;
+    cabin_room?: string;
+    avatar_url?: string;
+  }) {
+    const res = await fetch(`${API_BASE}/users/me/profile`, {
+      method: 'PATCH',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(data),
+    });
+    return handleResponse<User>(res);
+  },
+
   // Daily Schedule & Timetable
-  async getMySchedule(dayOfWeek?: string) {
-    const url = dayOfWeek && dayOfWeek !== 'All'
-      ? `${API_BASE}/schedule/my?day_of_week=${dayOfWeek}`
-      : `${API_BASE}/schedule/my`;
+  async getMySchedule(
+    dayOfWeek?: string,
+    opts?: { year?: number | null; batch?: string; course_code?: string }
+  ) {
+    const params = new URLSearchParams();
+    if (dayOfWeek && dayOfWeek !== 'All') params.append('day_of_week', dayOfWeek);
+    if (opts?.year) params.append('year', String(opts.year));
+    if (opts?.batch) params.append('batch', opts.batch);
+    if (opts?.course_code && opts.course_code !== 'ALL') params.append('course_code', opts.course_code);
+    const qs = params.toString();
+    const url = qs ? `${API_BASE}/schedule/my?${qs}` : `${API_BASE}/schedule/my`;
     const res = await fetch(url, { headers: getAuthHeaders() });
     return handleResponse<ScheduleItem[]>(res);
   },
@@ -250,16 +312,31 @@ export const api = {
   },
 
   // Attendance Management
-  async getAttendanceCourses() {
-    const res = await fetch(`${API_BASE}/attendance/courses`, {
+  async getAttendanceCourses(year?: number | null) {
+    const url = year
+      ? `${API_BASE}/attendance/courses?year=${year}`
+      : `${API_BASE}/attendance/courses`;
+    const res = await fetch(url, {
       headers: getAuthHeaders(),
     });
     return handleResponse<Course[]>(res);
   },
 
-  async getCourseRosterForAttendance(courseId: number, date?: string) {
-    const url = date
-      ? `${API_BASE}/attendance/course/${courseId}/roster?date=${date}`
+  async getCourseRosterForAttendance(
+    courseId: number,
+    date?: string,
+    opts?: { year?: number | null; batch?: string; search?: string; sort_by?: string; order?: 'asc' | 'desc' }
+  ) {
+    const params = new URLSearchParams();
+    if (date) params.append('date', date);
+    if (opts?.year) params.append('year', String(opts.year));
+    if (opts?.batch) params.append('batch', opts.batch);
+    if (opts?.search) params.append('search', opts.search);
+    if (opts?.sort_by) params.append('sort_by', opts.sort_by);
+    if (opts?.order) params.append('order', opts.order);
+    const qs = params.toString();
+    const url = qs
+      ? `${API_BASE}/attendance/course/${courseId}/roster?${qs}`
       : `${API_BASE}/attendance/course/${courseId}/roster`;
     const res = await fetch(url, { headers: getAuthHeaders() });
     return handleResponse<AttendanceStudentRosterItem[]>(res);
@@ -295,9 +372,20 @@ export const api = {
   },
 
   // Submissions & Assignments
-  async getAssignments(courseId?: number) {
-    const url = courseId
-      ? `${API_BASE}/submissions/assignments?course_id=${courseId}`
+  async getAssignments(
+    courseId?: number,
+    opts?: { year?: number | null; batch?: string; search?: string; sort_by?: string; order?: 'asc' | 'desc' }
+  ) {
+    const params = new URLSearchParams();
+    if (courseId) params.append('course_id', String(courseId));
+    if (opts?.year) params.append('year', String(opts.year));
+    if (opts?.batch) params.append('batch', opts.batch);
+    if (opts?.search) params.append('search', opts.search);
+    if (opts?.sort_by) params.append('sort_by', opts.sort_by);
+    if (opts?.order) params.append('order', opts.order);
+    const qs = params.toString();
+    const url = qs
+      ? `${API_BASE}/submissions/assignments?${qs}`
       : `${API_BASE}/submissions/assignments`;
     const res = await fetch(url, { headers: getAuthHeaders() });
     return handleResponse<Assignment[]>(res);
@@ -307,10 +395,19 @@ export const api = {
     course_id: number;
     title: string;
     description: string;
+    instructions?: string;
     due_date: string;
     total_marks?: number;
     submission_format?: string;
     attachment_hint?: string;
+    allow_resubmission?: boolean;
+    max_file_size_mb?: number;
+    academic_year?: string;
+    target_section?: string;
+    student_group?: string;
+    allowed_formats?: string;
+    allow_multiple_files?: boolean;
+    max_files?: number;
   }) {
     const res = await fetch(`${API_BASE}/submissions/assignments`, {
       method: 'POST',
@@ -320,11 +417,143 @@ export const api = {
     return handleResponse<Assignment>(res);
   },
 
-  async getAssignmentSubmissions(assignmentId: number) {
-    const res = await fetch(`${API_BASE}/submissions/assignments/${assignmentId}/submissions`, {
+  async updateAssignment(
+    assignmentId: number,
+    data: {
+      title?: string;
+      description?: string;
+      instructions?: string;
+      due_date?: string;
+      total_marks?: number;
+      submission_format?: string;
+      allow_resubmission?: boolean;
+      max_file_size_mb?: number;
+      academic_year?: string;
+      target_section?: string;
+      student_group?: string;
+      allowed_formats?: string;
+      allow_multiple_files?: boolean;
+      max_files?: number;
+    }
+  ) {
+    const res = await fetch(`${API_BASE}/submissions/assignments/${assignmentId}`, {
+      method: 'PUT',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(data),
+    });
+    return handleResponse<Assignment>(res);
+  },
+
+  async deleteAssignment(assignmentId: number) {
+    const res = await fetch(`${API_BASE}/submissions/assignments/${assignmentId}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+    return handleResponse<{ message: string; id: number }>(res);
+  },
+
+  async uploadAssignmentReferencePdf(assignmentId: number, file: File) {
+    const token = localStorage.getItem('erp_token');
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await fetch(`${API_BASE}/submissions/assignments/${assignmentId}/reference`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    return handleResponse<Assignment>(res);
+  },
+
+  async uploadAssignmentPdf(assignmentId: number, fileOrFiles: File | File[], submissionText?: string) {
+    const token = localStorage.getItem('erp_token');
+    const formData = new FormData();
+    const list = Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles];
+    if (list.length === 1) {
+      formData.append('file', list[0]);
+    } else {
+      list.forEach((f) => formData.append('files', f));
+    }
+    if (submissionText && submissionText.trim()) {
+      formData.append('submission_text', submissionText.trim());
+    }
+    const res = await fetch(`${API_BASE}/submissions/assignments/${assignmentId}/upload`, {
+      method: 'POST',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      body: formData,
+    });
+    return handleResponse<Submission>(res);
+  },
+
+  async getAssignmentSubmissions(
+    assignmentId: number,
+    opts?: { year?: number | null; batch?: string; search?: string; sort_by?: string; order?: 'asc' | 'desc' }
+  ) {
+    const params = new URLSearchParams();
+    if (opts?.year) params.append('year', String(opts.year));
+    if (opts?.batch) params.append('batch', opts.batch);
+    if (opts?.search) params.append('search', opts.search);
+    if (opts?.sort_by) params.append('sort_by', opts.sort_by);
+    if (opts?.order) params.append('order', opts.order);
+    const qs = params.toString();
+    const url = qs
+      ? `${API_BASE}/submissions/assignments/${assignmentId}/submissions?${qs}`
+      : `${API_BASE}/submissions/assignments/${assignmentId}/submissions`;
+    const res = await fetch(url, {
       headers: getAuthHeaders(),
     });
     return handleResponse<Submission[]>(res);
+  },
+
+  async getAssignmentRosterStatus(
+    assignmentId: number,
+    opts?: { year?: number | null; batch?: string; search?: string; sort_by?: string; order?: 'asc' | 'desc' }
+  ) {
+    const params = new URLSearchParams();
+    if (opts?.year) params.append('year', String(opts.year));
+    if (opts?.batch) params.append('batch', opts.batch);
+    if (opts?.search) params.append('search', opts.search);
+    if (opts?.sort_by) params.append('sort_by', opts.sort_by);
+    if (opts?.order) params.append('order', opts.order);
+    const qs = params.toString();
+    const url = qs
+      ? `${API_BASE}/submissions/assignments/${assignmentId}/roster-status?${qs}`
+      : `${API_BASE}/submissions/assignments/${assignmentId}/roster-status`;
+    const res = await fetch(url, {
+      headers: getAuthHeaders(),
+    });
+    return handleResponse<AssignmentRosterOverview>(res);
+  },
+
+  async fetchProtectedPdfBlob(apiUrl: string): Promise<Blob> {
+    const token = localStorage.getItem('erp_token');
+    const res = await fetch(apiUrl, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) {
+      let errorMsg = 'Unable to access PDF document';
+      try {
+        const data = await res.json();
+        errorMsg = data.detail || errorMsg;
+      } catch {
+        errorMsg = res.statusText || errorMsg;
+      }
+      throw new Error(errorMsg);
+    }
+    return res.blob();
+  },
+
+  async downloadProtectedPdf(apiUrl: string, filename: string) {
+    const blob = await this.fetchProtectedPdfBlob(
+      apiUrl.includes('?') ? `${apiUrl}&download=true` : `${apiUrl}?download=true`
+    );
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename || 'submission_file';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
   },
 
   async submitAssignment(assignmentId: number, data: {
@@ -341,8 +570,9 @@ export const api = {
   },
 
   async gradeSubmission(submissionId: number, data: {
-    marks_awarded: number;
+    marks_awarded?: number | null;
     faculty_feedback?: string;
+    status?: string;
   }) {
     const res = await fetch(`${API_BASE}/submissions/${submissionId}/grade`, {
       method: 'POST',
@@ -503,13 +733,27 @@ export const api = {
   },
 
   // Gradebook & Course Assessments
-  async getGradebookCourses() {
-    const res = await fetch(`${API_BASE}/gradebook/courses`, { headers: getAuthHeaders() });
+  async getGradebookCourses(year?: number | null) {
+    const url = year ? `${API_BASE}/gradebook/courses?year=${year}` : `${API_BASE}/gradebook/courses`;
+    const res = await fetch(url, { headers: getAuthHeaders() });
     return handleResponse<Course[]>(res);
   },
 
-  async getCourseGradebook(courseId: number) {
-    const res = await fetch(`${API_BASE}/gradebook/course/${courseId}`, { headers: getAuthHeaders() });
+  async getCourseGradebook(
+    courseId: number,
+    opts?: { year?: number | null; batch?: string; search?: string; sort_by?: string; order?: 'asc' | 'desc' }
+  ) {
+    const params = new URLSearchParams();
+    if (opts?.year) params.append('year', String(opts.year));
+    if (opts?.batch) params.append('batch', opts.batch);
+    if (opts?.search) params.append('search', opts.search);
+    if (opts?.sort_by) params.append('sort_by', opts.sort_by);
+    if (opts?.order) params.append('order', opts.order);
+    const qs = params.toString();
+    const url = qs
+      ? `${API_BASE}/gradebook/course/${courseId}?${qs}`
+      : `${API_BASE}/gradebook/course/${courseId}`;
+    const res = await fetch(url, { headers: getAuthHeaders() });
     return handleResponse<CourseGradebook>(res);
   },
 
@@ -683,9 +927,26 @@ export const api = {
     return handleResponse<User>(res);
   },
 
-  async getInstitutionalAnalytics() {
-    const res = await fetch(`${API_BASE}/admin-management/institutional-analytics`, { headers: getAuthHeaders() });
+  async getInstitutionalAnalytics(opts?: { year?: number | null; batch?: string; course_id?: number | null }) {
+    const params = new URLSearchParams();
+    if (opts?.year) params.append('year', String(opts.year));
+    if (opts?.batch) params.append('batch', opts.batch);
+    if (opts?.course_id) params.append('course_id', String(opts.course_id));
+    const qs = params.toString();
+    const url = qs
+      ? `${API_BASE}/admin-management/institutional-analytics?${qs}`
+      : `${API_BASE}/admin-management/institutional-analytics`;
+    const res = await fetch(url, { headers: getAuthHeaders() });
     return handleResponse<any>(res);
+  },
+
+  async getAuditLogs(limit = 50, action?: string) {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (action) params.append('action', action);
+    const res = await fetch(`${API_BASE}/admin/audit-logs?${params.toString()}`, {
+      headers: getAuthHeaders(),
+    });
+    return handleResponse<AuditLogItem[]>(res);
   },
 
   // Smart Features & Insights

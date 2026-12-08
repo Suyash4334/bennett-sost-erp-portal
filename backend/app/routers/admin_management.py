@@ -2,7 +2,7 @@ from typing import List, Optional, Dict, Any
 import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, case
 from ..database import get_db
 from ..models import (
     User, Course, CourseEnrollment, ScheduleItem, AttendanceRecord,
@@ -292,58 +292,175 @@ def update_student_record(
 
 @router.get("/institutional-analytics")
 def get_institutional_analytics(
+    year: Optional[int] = None,
+    batch: Optional[str] = None,
+    course_id: Optional[int] = None,
     admin: User = Depends(require_admin),
     db: Session = Depends(get_db)
 ):
     total_faculty = db.query(User).filter(User.role == "faculty").count()
-    total_students = db.query(User).filter(User.role == "student").count()
-    total_courses = db.query(Course).count()
-    total_enrollments = db.query(CourseEnrollment).count()
 
-    # Attendance health analysis across all students
-    students = db.query(User).filter(User.role == "student").all()
+    course_query = db.query(Course)
+    if course_id:
+        course_query = course_query.filter(Course.id == course_id)
+    elif year:
+        course_query = course_query.filter(Course.academic_year == year)
+    courses = course_query.all()
+    course_ids = [c.id for c in courses]
+    total_courses = len(courses)
+
+    stu_query = db.query(User).filter(User.role == "student")
+    if course_id:
+        enrolled_for_course = [
+            r[0] for r in db.query(CourseEnrollment.student_id).filter(CourseEnrollment.course_id == course_id).all()
+        ]
+        stu_query = stu_query.filter(User.id.in_(enrolled_for_course)) if enrolled_for_course else stu_query.filter(False)
+    if year:
+        stu_query = stu_query.filter(User.academic_year == year)
+    if batch and batch.upper() not in ("ALL", "ALL BATCHES"):
+        b_clean = batch.strip().upper()
+        if b_clean.startswith("B") and len(b_clean) <= 3:
+            stu_query = stu_query.filter(User.batch.like(f"%-{b_clean}"))
+        else:
+            stu_query = stu_query.filter(User.batch == b_clean)
+
+    students = stu_query.all()
+    student_ids = [s.id for s in students]
+    total_students = len(students)
+
+    distinct_batches = len({s.batch for s in students if s.batch})
+    distinct_years = len({s.academic_year for s in students if s.academic_year})
+
+    enr_q = db.query(CourseEnrollment).filter(CourseEnrollment.student_id.in_(student_ids)) if student_ids else None
+    if enr_q is not None and course_id:
+        enr_q = enr_q.filter(CourseEnrollment.course_id == course_id)
+    total_enrollments = enr_q.count() if enr_q is not None else 0
+
+    # Fast single-query GROUP BY attendance aggregation across filtered cohort (and optional subject)
+    if student_ids:
+        att_q = db.query(
+            AttendanceRecord.student_id,
+            func.count(AttendanceRecord.id).label("total_rec"),
+            func.sum(case((AttendanceRecord.status.in_(["PRESENT", "LATE"]), 1), else_=0)).label("attended"),
+        ).filter(AttendanceRecord.student_id.in_(student_ids))
+        if course_id:
+            att_q = att_q.filter(AttendanceRecord.course_id == course_id)
+        att_rows = att_q.group_by(AttendanceRecord.student_id).all()
+    else:
+        att_rows = []
+    att_map = {r.student_id: (int(r.total_rec or 0), int(r.attended or 0)) for r in att_rows}
+
     healthy_attendance = 0
     borderline_attendance = 0
     critical_attendance = 0
 
+    year_buckets: Dict[int, Dict[str, Any]] = {}
     for s in students:
-        total_rec = db.query(AttendanceRecord).filter(AttendanceRecord.student_id == s.id).count()
-        attended = db.query(AttendanceRecord).filter(
-            AttendanceRecord.student_id == s.id,
-            AttendanceRecord.status.in_(["PRESENT", "LATE"])
-        ).count()
-        pct = (attended / total_rec * 100) if total_rec > 0 else 85.0
+        total_rec, attended = att_map.get(s.id, (0, 0))
+        pct = (attended / total_rec * 100.0) if total_rec > 0 else 85.0
+        yr_num = s.academic_year or 0
+        if yr_num not in year_buckets:
+            year_buckets[yr_num] = {
+                "year": yr_num,
+                "students": 0,
+                "batches": set(),
+                "healthy": 0,
+                "borderline": 0,
+                "critical": 0,
+                "pct_sum": 0.0,
+            }
+        yb = year_buckets[yr_num]
+        yb["students"] += 1
+        if s.batch:
+            yb["batches"].add(s.batch)
+        yb["pct_sum"] += pct
+
         if pct >= 78.0:
             healthy_attendance += 1
+            yb["healthy"] += 1
         elif pct >= 75.0:
             borderline_attendance += 1
+            yb["borderline"] += 1
         else:
             critical_attendance += 1
+            yb["critical"] += 1
 
-    # Assignment Submission & Grading Completion Rate
-    total_assignments = db.query(Assignment).count()
-    total_submissions = db.query(Submission).count()
-    graded_submissions = db.query(Submission).filter(Submission.status == "GRADED").count()
-    pending_submissions = db.query(Submission).filter(Submission.status.in_(["SUBMITTED", "LATE"])).count()
-    grading_completion_pct = round((graded_submissions / total_submissions * 100), 1) if total_submissions > 0 else 85.0
+    year_breakdown = []
+    for yr_num in sorted(year_buckets.keys()):
+        if yr_num == 0:
+            continue
+        yb = year_buckets[yr_num]
+        cnt = max(yb["students"], 1)
+        year_breakdown.append({
+            "year": yr_num,
+            "students": yb["students"],
+            "batches": len(yb["batches"]),
+            "healthy": yb["healthy"],
+            "borderline": yb["borderline"],
+            "critical": yb["critical"],
+            "avg_attendance": round(yb["pct_sum"] / cnt, 1),
+            "compliance_rate": round(((yb["healthy"] + yb["borderline"]) / cnt) * 100.0, 1),
+        })
 
-    # Appointment Stats
-    total_appointments = db.query(Appointment).count()
-    approved_appointments = db.query(Appointment).filter(Appointment.status == "APPROVED").count()
-    completed_appointments = db.query(Appointment).filter(Appointment.status == "COMPLETED").count()
-    pending_appointments = db.query(Appointment).filter(Appointment.status == "PENDING").count()
+    # Assignment Submission & Grading Completion Rate (filtered to cohort & optional course)
+    assign_ids = (
+        [r[0] for r in db.query(Assignment.id).filter(Assignment.course_id.in_(course_ids)).all()]
+        if course_ids
+        else []
+    )
+    total_assignments = len(assign_ids)
+    if student_ids and assign_ids:
+        sub_base = db.query(Submission).filter(
+            Submission.student_id.in_(student_ids),
+            Submission.assignment_id.in_(assign_ids),
+        )
+        total_submissions = sub_base.count()
+        graded_submissions = sub_base.filter(Submission.status.in_(["GRADED", "EVALUATED"])).count()
+        pending_submissions = sub_base.filter(Submission.status.in_(["SUBMITTED", "LATE"])).count()
+    else:
+        total_submissions = graded_submissions = pending_submissions = 0
+    grading_completion_pct = round((graded_submissions / total_submissions * 100), 1) if total_submissions > 0 else 0.0
 
-    # Assessments created & graded
-    total_assessments = db.query(Assessment).count()
-    total_grades_awarded = db.query(GradeRecord).filter(GradeRecord.marks_obtained != None).count()
+    # Appointment Stats (filtered to cohort)
+    if student_ids:
+        total_appointments = db.query(Appointment).filter(Appointment.student_id.in_(student_ids)).count()
+        approved_appointments = db.query(Appointment).filter(Appointment.student_id.in_(student_ids), Appointment.status == "APPROVED").count()
+        completed_appointments = db.query(Appointment).filter(Appointment.student_id.in_(student_ids), Appointment.status == "COMPLETED").count()
+        pending_appointments = db.query(Appointment).filter(Appointment.student_id.in_(student_ids), Appointment.status == "PENDING").count()
+    else:
+        total_appointments = approved_appointments = completed_appointments = pending_appointments = 0
+
+    # Assessments & Grades (filtered to cohort & optional course)
+    ass_ids = (
+        [r[0] for r in db.query(Assessment.id).filter(Assessment.course_id.in_(course_ids)).all()]
+        if course_ids
+        else []
+    )
+    total_assessments = len(ass_ids)
+    total_grades_awarded = (
+        db.query(GradeRecord).filter(
+            GradeRecord.student_id.in_(student_ids),
+            GradeRecord.assessment_id.in_(ass_ids),
+            GradeRecord.marks_obtained != None,
+        ).count()
+        if (student_ids and ass_ids)
+        else 0
+    )
 
     return {
+        "filter_applied": {
+            "year": year,
+            "batch": batch if (batch and batch.upper() not in ("ALL", "ALL BATCHES")) else None,
+            "course_id": course_id,
+        },
         "summary": {
             "total_students": total_students,
             "total_faculty": total_faculty,
             "total_courses": total_courses,
             "total_enrollments": total_enrollments,
-            "system_status": "All Departments Operational",
+            "total_batches": distinct_batches,
+            "total_years": distinct_years,
+            "system_status": "School of Science & Technology (SOST) Operational",
             "academic_session": "2026-27 (Odd Semester)"
         },
         "attendance_health": {
@@ -352,6 +469,7 @@ def get_institutional_analytics(
             "critical_risk_count": critical_attendance,
             "compliance_rate": round(((healthy_attendance + borderline_attendance) / max(total_students, 1)) * 100, 1)
         },
+        "year_breakdown": year_breakdown,
         "academics_and_grading": {
             "total_assignments": total_assignments,
             "total_submissions": total_submissions,

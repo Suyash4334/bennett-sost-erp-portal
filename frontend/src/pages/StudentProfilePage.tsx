@@ -51,14 +51,21 @@ export const StudentProfilePage: React.FC<{ onNavigate?: (tab: string) => void }
     loadData();
   }, []);
 
-  const handleSaveContact = (e: React.FormEvent) => {
+  const handleSaveContact = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
-    setTimeout(() => {
-      setSaving(false);
+    try {
+      await api.updateMyProfile({
+        phone: phoneInput,
+        specialization: specializationInput,
+      });
       setSavedSuccess(true);
-      setTimeout(() => setSavedSuccess(false), 3000);
-    }, 600);
+      setTimeout(() => setSavedSuccess(false), 3500);
+    } catch (err) {
+      console.error('Failed to update profile:', err);
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (

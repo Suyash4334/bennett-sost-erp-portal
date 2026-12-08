@@ -1,16 +1,17 @@
 import React, { useState, useEffect } from 'react';
-import { Slot } from '../types';
+import { Appointment, Slot } from '../types';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { YearBatchFilterBar } from '../components/YearBatchFilterBar';
+import { StatusBadge, ModeBadge } from '../components/StatusBadge';
 import {
   Clock,
   PlusCircle,
   Trash2,
   CheckCircle2,
   AlertCircle,
-  Building2,
   Calendar,
-  ShieldCheck
+  CalendarCheck2,
 } from 'lucide-react';
 
 export const ManageSlotsPage: React.FC = () => {
@@ -25,6 +26,12 @@ export const ManageSlotsPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [slotBookings, setSlotBookings] = useState<Appointment[]>([]);
+  const [bookingYear, setBookingYear] = useState<number | null>(null);
+  const [bookingBatch, setBookingBatch] = useState<string>('');
+  const [bookingSearch, setBookingSearch] = useState<string>('');
+  const [bookingSortBy, setBookingSortBy] = useState<string>('date');
+  const [bookingSortOrder, setBookingSortOrder] = useState<'asc' | 'desc'>('desc');
 
   const loadSlots = async () => {
     try {
@@ -38,9 +45,29 @@ export const ManageSlotsPage: React.FC = () => {
     }
   };
 
+  const loadSlotBookings = async () => {
+    try {
+      const apps = await api.getMyAppointments('ALL', {
+        year: bookingYear,
+        batch: bookingBatch || undefined,
+        search: bookingSearch || undefined,
+        sort_by: bookingSortBy,
+        order: bookingSortOrder,
+      });
+      setSlotBookings(apps);
+    } catch (err) {
+      console.error('Failed to load slot bookings:', err);
+    }
+  };
+
   useEffect(() => {
     loadSlots();
   }, []);
+
+  useEffect(() => {
+    const t = setTimeout(loadSlotBookings, 100);
+    return () => clearTimeout(t);
+  }, [bookingYear, bookingBatch, bookingSearch, bookingSortBy, bookingSortOrder]);
 
   const handleCreateSlot = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -274,6 +301,100 @@ export const ManageSlotsPage: React.FC = () => {
             </div>
           )}
         </div>
+      </div>
+
+      {/* Booked Consultations by Year & Batch */}
+      <div className="bg-white border border-slate-300 rounded shadow-sm overflow-hidden">
+        <div className="bg-[#121C33] text-white px-4 py-2.5 flex items-center justify-between border-b-2 border-[#C59B27]">
+          <div className="flex items-center gap-2">
+            <CalendarCheck2 className="w-4 h-4 text-[#C59B27]" />
+            <h3 className="text-xs font-bold uppercase tracking-wider">
+              Booked Office-Hour Consultations by Student Year &amp; Batch
+            </h3>
+          </div>
+          <span className="text-[11px] font-mono text-amber-300 font-bold">
+            {slotBookings.length} Bookings
+          </span>
+        </div>
+
+        <div className="p-3.5 border-b border-slate-200 bg-white">
+          <YearBatchFilterBar
+            selectedYear={bookingYear}
+            onYearChange={setBookingYear}
+            selectedBatch={bookingBatch}
+            onBatchChange={setBookingBatch}
+            searchQuery={bookingSearch}
+            onSearchChange={setBookingSearch}
+            searchPlaceholder="Filter booked students by name, roll no, or purpose..."
+            sortBy={bookingSortBy}
+            onSortByChange={setBookingSortBy}
+            sortOrder={bookingSortOrder}
+            onSortOrderChange={setBookingSortOrder}
+            sortOptions={[
+              { value: 'date', label: 'Slot Date' },
+              { value: 'identifier', label: 'Roll Number' },
+              { value: 'name', label: 'Student Name' },
+              { value: 'batch', label: 'Batch' },
+              { value: 'status', label: 'Status' },
+            ]}
+            resultCount={slotBookings.length}
+            resultLabel="Consultations"
+            compact
+          />
+        </div>
+
+        {slotBookings.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500">
+            No student bookings found for the selected Year / Batch filter.
+          </div>
+        ) : (
+          <div className="p-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {slotBookings.map((app) => (
+              <div
+                key={app.id}
+                className="border border-slate-200 rounded p-3 bg-slate-50/70 hover:bg-white transition shadow-2xs space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold text-[11px] text-[#6B1D2F]">
+                    {app.appointment_code}
+                  </span>
+                  <StatusBadge status={app.status} />
+                </div>
+
+                <div>
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-bold text-xs text-slate-900">{app.student?.name}</span>
+                    {app.student?.academic_year && (
+                      <span className="px-1.5 py-0.2 bg-[#1B2A4A] text-white rounded text-[9px] font-bold">
+                        Year {app.student.academic_year}
+                      </span>
+                    )}
+                    {app.student?.batch && (
+                      <span className="px-1.5 py-0.2 bg-amber-100 text-amber-900 border border-amber-300 rounded font-mono text-[9px] font-extrabold">
+                        {app.student.batch}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                    {app.student?.identifier} • {app.student?.department}
+                  </div>
+                </div>
+
+                <div className="text-[11px] text-slate-700 bg-white border border-slate-200 rounded p-2">
+                  <div className="font-semibold text-slate-900">{app.purpose_category}</div>
+                  <div className="text-slate-600 line-clamp-2 mt-0.5">{app.purpose_details}</div>
+                </div>
+
+                <div className="flex items-center justify-between text-[10px] text-slate-500 pt-1 border-t border-slate-200">
+                  <span className="font-mono font-bold text-slate-700">
+                    {app.date} • {app.time_slot}
+                  </span>
+                  <ModeBadge mode={app.meeting_mode} />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -45,3 +45,24 @@ def seed_demo_enabled() -> bool:
     Defaults to off in production.
     """
     return env_flag("ERP_SEED_DEMO", default=not is_production())
+
+
+def upload_dir() -> str:
+    """Directory for persistent assignment & submission PDF files (never served statically)."""
+    default_dir = os.path.join(_BACKEND_DIR, "storage", "uploads")
+    return os.environ.get("ERP_UPLOAD_DIR", default_dir)
+
+
+def max_upload_mb() -> int:
+    """Maximum allowed PDF upload size in megabytes (default: 10 MB)."""
+    raw = os.environ.get("ERP_MAX_UPLOAD_MB", "10")
+    try:
+        val = int(raw)
+        return max(1, val)
+    except ValueError:
+        return 10
+
+
+def max_upload_bytes(override_mb: int | None = None) -> int:
+    mb = override_mb if (override_mb and override_mb > 0) else max_upload_mb()
+    return mb * 1024 * 1024

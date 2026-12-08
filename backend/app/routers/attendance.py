@@ -18,28 +18,39 @@ from ..permissions import (
     get_course_or_404,
     assert_faculty_teaches_course,
     assert_course_member,
+    is_department_chair,
 )
 
 router = APIRouter(prefix="/api/attendance", tags=["Attendance Management"])
 
 @router.get("/courses", response_model=List[CourseResponse])
 def get_attendance_courses(
+    year: Optional[int] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role == "faculty":
-        return db.query(Course).filter(Course.faculty_id == current_user.id).all()
+    if current_user.role == "faculty" and not is_department_chair(current_user):
+        query = db.query(Course).filter(Course.faculty_id == current_user.id)
     elif current_user.role == "student":
         enrollments = db.query(CourseEnrollment).filter(CourseEnrollment.student_id == current_user.id).all()
         course_ids = [e.course_id for e in enrollments]
-        return db.query(Course).filter(Course.id.in_(course_ids)).all()
-    else: # admin
-        return db.query(Course).all()
+        query = db.query(Course).filter(Course.id.in_(course_ids)) if course_ids else db.query(Course).filter(False)
+    else: # admin or department chair
+        query = db.query(Course)
+
+    if year:
+        query = query.filter(Course.academic_year == year)
+    return query.order_by(Course.academic_year.asc(), Course.code.asc()).all()
 
 @router.get("/course/{course_id}/roster", response_model=List[AttendanceStudentRosterItem])
 def get_course_roster_for_attendance(
     course_id: int,
     date: Optional[str] = None,
+    year: Optional[int] = None,
+    batch: Optional[str] = None,
+    search: Optional[str] = None,
+    sort_by: Optional[str] = "identifier",
+    order: Optional[str] = "asc",
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -49,23 +60,61 @@ def get_course_roster_for_attendance(
 
     enrollments = db.query(CourseEnrollment).filter(CourseEnrollment.course_id == course_id).all()
     student_ids = [e.student_id for e in enrollments]
-    students = db.query(User).filter(User.id.in_(student_ids)).order_by(User.identifier.asc()).all()
 
-    # B-06 FIX: Auto-enroll only students of matching department AND semester.
-    if not students:
-        query = db.query(User).filter(
-            User.role == "student",
-            User.department == course.department,
-        )
-        # If the course has a semester, restrict auto-enroll to that semester's students.
-        if course.semester:
-            query = query.filter(User.semester == course.semester)
-        dept_students = query.all()
+    # B-06 FIX: Auto-enroll only students of matching department AND semester if roster is completely empty.
+    if not student_ids:
+        q_auto = db.query(User).filter(User.role == "student")
+        if course.academic_year:
+            q_auto = q_auto.filter(User.academic_year == course.academic_year)
+        else:
+            q_auto = q_auto.filter(User.department == course.department)
+            if course.semester:
+                q_auto = q_auto.filter(User.semester == course.semester)
+        dept_students = q_auto.all()
         for s in dept_students:
-            enr = CourseEnrollment(course_id=course_id, student_id=s.id)
-            db.add(enr)
+            db.add(CourseEnrollment(course_id=course_id, student_id=s.id))
         db.commit()
-        students = dept_students
+        student_ids = [s.id for s in dept_students]
+
+    if not student_ids:
+        return []
+
+    stu_query = db.query(User).filter(User.id.in_(student_ids))
+    if year:
+        stu_query = stu_query.filter(User.academic_year == year)
+    if batch and batch.upper() not in ("ALL", "ALL BATCHES"):
+        b_clean = batch.strip().upper()
+        if b_clean.startswith("B") and len(b_clean) <= 3:
+            stu_query = stu_query.filter(User.batch.like(f"%-{b_clean}"))
+        else:
+            stu_query = stu_query.filter(User.batch == b_clean)
+    if search and search.strip():
+        pat = f"%{search.strip()}%"
+        stu_query = stu_query.filter(
+            (User.name.ilike(pat)) | (User.identifier.ilike(pat)) | (User.batch.ilike(pat))
+        )
+
+    students = stu_query.order_by(User.identifier.asc()).all()
+    if not students:
+        return []
+
+    filtered_ids = [s.id for s in students]
+
+    # Fast single-query GROUP BY aggregation instead of N+1 loops
+    agg_rows = (
+        db.query(
+            AttendanceRecord.student_id,
+            func.count(AttendanceRecord.id).label("total"),
+            func.sum(case((AttendanceRecord.status.in_(["PRESENT", "LATE"]), 1), else_=0)).label("attended"),
+        )
+        .filter(
+            AttendanceRecord.course_id == course_id,
+            AttendanceRecord.student_id.in_(filtered_ids),
+        )
+        .group_by(AttendanceRecord.student_id)
+        .all()
+    )
+    stats_by_student = {r.student_id: (int(r.total or 0), int(r.attended or 0)) for r in agg_rows}
 
     # Today's or query date's records if already recorded
     check_date = date or datetime.date.today().strftime("%Y-%m-%d")
@@ -73,22 +122,14 @@ def get_course_roster_for_attendance(
         r.student_id: r
         for r in db.query(AttendanceRecord).filter(
             AttendanceRecord.course_id == course_id,
-            AttendanceRecord.date == check_date
+            AttendanceRecord.date == check_date,
+            AttendanceRecord.student_id.in_(filtered_ids),
         ).all()
     }
 
     result = []
     for s in students:
-        # Compute overall stats in this course
-        total = db.query(AttendanceRecord).filter(
-            AttendanceRecord.course_id == course_id,
-            AttendanceRecord.student_id == s.id
-        ).count()
-        attended = db.query(AttendanceRecord).filter(
-            AttendanceRecord.course_id == course_id,
-            AttendanceRecord.student_id == s.id,
-            AttendanceRecord.status.in_(["PRESENT", "LATE"])
-        ).count()
+        total, attended = stats_by_student.get(s.id, (0, 0))
         pct = round((attended / total) * 100, 1) if total > 0 else 100.0
 
         existing = existing_records.get(s.id)
@@ -100,12 +141,25 @@ def get_course_roster_for_attendance(
             identifier=s.identifier,
             name=s.name,
             avatar_url=s.avatar_url,
+            academic_year=s.academic_year,
+            batch=s.batch,
             total_classes=total,
             attended_classes=attended,
             percentage=pct,
             current_status=current_status,
             remarks=remarks
         ))
+
+    sort_key = (sort_by or "identifier").lower()
+    is_desc = (order or "asc").lower() == "desc"
+    if sort_key == "name":
+        result.sort(key=lambda x: x.name.lower(), reverse=is_desc)
+    elif sort_key in ("percentage", "attendance"):
+        result.sort(key=lambda x: x.percentage, reverse=is_desc)
+    elif sort_key == "batch":
+        result.sort(key=lambda x: (x.batch or "", x.identifier), reverse=is_desc)
+    else:
+        result.sort(key=lambda x: x.identifier, reverse=is_desc)
 
     return result
 

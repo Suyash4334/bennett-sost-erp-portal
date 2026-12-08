@@ -48,11 +48,19 @@ def get_course_or_404(db: Session, course_id: int) -> Course:
     return course
 
 
+def is_department_chair(user: User) -> bool:
+    """Return True if faculty user holds Department Chair / Head oversight across SOST."""
+    if user.role != "faculty":
+        return False
+    desig = (user.designation or "").lower()
+    return ("chair" in desig) or ("head" in desig) or ("hod" in desig)
+
+
 def assert_faculty_teaches_course(user: User, course: Course) -> None:
-    """Admins always pass; faculty must be the assigned teacher of the course."""
+    """Admins and Department Chairs pass across SOST; regular faculty must be the assigned teacher."""
     if user.role == "admin":
         return
-    if user.role == "faculty" and course.faculty_id == user.id:
+    if user.role == "faculty" and (course.faculty_id == user.id or is_department_chair(user)):
         return
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,

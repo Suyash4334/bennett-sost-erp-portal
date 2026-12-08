@@ -4,7 +4,7 @@ from typing import Dict, List, Optional, Set
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 from ..database import get_db
-from ..models import Appointment, User, Slot
+from ..models import Appointment, User, Slot, CourseEnrollment
 from ..schemas import AppointmentCreate, AppointmentStatusUpdate, AppointmentResponse
 from ..auth import get_current_user
 
@@ -49,6 +49,12 @@ def generate_appointment_code(db: Session) -> str:
 @router.get("/my", response_model=List[AppointmentResponse])
 def get_my_appointments(
     status_filter: Optional[str] = None,
+    year: Optional[int] = None,
+    batch: Optional[str] = None,
+    course_id: Optional[int] = None,
+    search: Optional[str] = None,
+    sort_by: Optional[str] = "date",
+    order: Optional[str] = "desc",
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -67,7 +73,50 @@ def get_my_appointments(
     if status_filter and status_filter.upper() != "ALL":
         query = query.filter(Appointment.status == status_filter.upper())
 
+    if course_id:
+        enrolled_ids = [
+            r[0] for r in db.query(CourseEnrollment.student_id).filter(CourseEnrollment.course_id == course_id).all()
+        ]
+        if not enrolled_ids:
+            return []
+        query = query.filter(Appointment.student_id.in_(enrolled_ids))
+
+    if year or (batch and batch.upper() not in ("ALL", "ALL BATCHES")) or (search and search.strip()):
+        query = query.join(User, Appointment.student_id == User.id)
+        if year:
+            query = query.filter(User.academic_year == year)
+        if batch and batch.upper() not in ("ALL", "ALL BATCHES"):
+            b_clean = batch.strip().upper()
+            if b_clean.startswith("B") and len(b_clean) <= 3:
+                query = query.filter(User.batch.like(f"%-{b_clean}"))
+            else:
+                query = query.filter(User.batch == b_clean)
+        if search and search.strip():
+            pat = f"%{search.strip()}%"
+            query = query.filter(
+                (Appointment.appointment_code.ilike(pat)) |
+                (Appointment.purpose_category.ilike(pat)) |
+                (Appointment.purpose_details.ilike(pat)) |
+                (User.name.ilike(pat)) |
+                (User.identifier.ilike(pat)) |
+                (User.batch.ilike(pat))
+            )
+
     appointments = query.order_by(Appointment.date.desc(), Appointment.id.desc()).all()
+
+    sort_key = (sort_by or "date").lower()
+    is_desc = (order or "desc").lower() == "desc"
+    if sort_key in ("identifier", "roll"):
+        appointments.sort(key=lambda a: (a.student.identifier if a.student else ""), reverse=is_desc)
+    elif sort_key in ("name", "student_name"):
+        appointments.sort(key=lambda a: (a.student.name.lower() if a.student else ""), reverse=is_desc)
+    elif sort_key == "batch":
+        appointments.sort(key=lambda a: (a.student.batch or "" if a.student else ""), reverse=is_desc)
+    elif sort_key == "status":
+        appointments.sort(key=lambda a: a.status, reverse=is_desc)
+    else:
+        appointments.sort(key=lambda a: (a.date, a.id), reverse=is_desc)
+
     return appointments
 
 @router.get("/{appointment_id}", response_model=AppointmentResponse)

@@ -20,6 +20,8 @@ export interface User {
   avatar_url?: string;
   cgpa_or_experience?: string;
   semester?: number;
+  academic_year?: number;
+  batch?: string;
   status?: string;
   created_at?: string;
 }
@@ -64,6 +66,11 @@ export interface Notice {
   content: string;
   posted_by: string;
   is_pinned: boolean;
+  target_role?: string;
+  department?: string;
+  target_year?: number;
+  target_batch?: string;
+  author_id?: number;
   created_at?: string;
 }
 
@@ -82,6 +89,7 @@ export interface Course {
   name: string;
   department: string;
   semester: number;
+  academic_year?: number;
   credits: number;
   faculty_id: number;
   section?: string;
@@ -133,6 +141,8 @@ export interface AttendanceStudentRosterItem {
   identifier: string;
   name: string;
   avatar_url?: string;
+  academic_year?: number;
+  batch?: string;
   total_classes: number;
   attended_classes: number;
   percentage: number;
@@ -161,6 +171,24 @@ export interface StudentAttendanceSummary {
   recent_records: AttendanceRecord[];
 }
 
+export interface SubmissionHistoryItem {
+  version: number;
+  original_filename?: string;
+  file_size?: number;
+  submitted_at?: string;
+  status?: string;
+  submission_text?: string;
+}
+
+export interface SubmittedFileItem {
+  index: number;
+  original_filename: string;
+  file_size: number;
+  mime_type?: string;
+  sha256?: string;
+  download_url?: string;
+}
+
 export interface Submission {
   id: number;
   assignment_id: number;
@@ -168,9 +196,20 @@ export interface Submission {
   submission_text?: string;
   attachment_name?: string;
   attachment_url?: string;
-  status: 'SUBMITTED' | 'GRADED' | 'LATE';
-  marks_awarded?: number;
-  faculty_feedback?: string;
+  original_filename?: string;
+  file_size?: number;
+  mime_type?: string;
+  file_sha256?: string;
+  version?: number;
+  is_late?: boolean;
+  has_pdf?: boolean;
+  file_download_url?: string;
+  submitted_files?: SubmittedFileItem[];
+  submission_history?: SubmissionHistoryItem[];
+  status: 'PENDING' | 'SUBMITTED' | 'GRADED' | 'EVALUATED' | 'LATE' | 'UNDER_REVIEW' | 'RESUBMISSION_REQUIRED';
+  marks_awarded?: number | null;
+  faculty_feedback?: string | null;
+  evaluated_by?: number | null;
   submitted_at?: string;
   graded_at?: string;
   student?: User;
@@ -182,15 +221,59 @@ export interface Assignment {
   faculty_id: number;
   title: string;
   description: string;
+  instructions?: string;
   due_date: string;
   total_marks: number;
   submission_format: string;
   attachment_hint?: string;
+  reference_file_name?: string;
+  reference_file_size?: number;
+  has_reference_pdf?: boolean;
+  reference_download_url?: string;
+  allow_resubmission?: boolean;
+  max_file_size_mb?: number;
+  academic_year?: string;
+  target_section?: string;
+  target_batch?: string;
+  student_group?: string;
+  allowed_formats?: string;
+  allow_multiple_files?: boolean;
+  max_files?: number;
   created_at?: string;
+  updated_at?: string;
   course?: Course;
   faculty?: User;
   submissions_count?: number;
+  evaluated_count?: number;
+  enrolled_students_count?: number;
   my_submission?: Submission | null;
+}
+
+export interface AssignmentStudentStatusItem {
+  student: User;
+  has_submitted: boolean;
+  submission?: Submission | null;
+}
+
+export interface AssignmentRosterOverview {
+  assignment: Assignment;
+  total_enrolled: number;
+  submitted_count: number;
+  missing_count: number;
+  late_count: number;
+  evaluated_count: number;
+  students: AssignmentStudentStatusItem[];
+}
+
+export interface AuditLogItem {
+  id: number;
+  actor_id?: number | null;
+  actor_name: string;
+  action: string;
+  entity_type: string;
+  entity_id?: number | null;
+  summary: string;
+  created_at: string;
 }
 
 export interface CommunicationMessage {

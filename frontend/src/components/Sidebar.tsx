@@ -17,7 +17,8 @@ import {
   FileCheck,
   MessageSquare,
   UserCheck,
-  Award
+  Award,
+  Mail
 } from 'lucide-react';
 
 interface Props {
@@ -28,6 +29,13 @@ interface Props {
 
 export const Sidebar: React.FC<Props> = ({ currentTab, onSelectTab, pendingCount = 0 }) => {
   const { user, role, logout } = useAuth();
+  const [mobileMenuOpen, setMobileMenuOpen] = React.useState(false);
+
+  const handleSelect = (tab: string, label?: string) => {
+    onSelectTab(tab);
+    setMobileMenuOpen(false);
+    window.postMessage({ type: 'CAMPUS_GUARD_TAB_SWITCH', tab, label: label || tab }, '*');
+  };
 
   const getNavItems = () => {
     switch (role) {
@@ -44,6 +52,7 @@ export const Sidebar: React.FC<Props> = ({ currentTab, onSelectTab, pendingCount
               { id: 'attendance', label: 'My Attendance & 75%', icon: ClipboardCheck, badge: '75%' },
               { id: 'submissions', label: 'Assignments & Deadlines', icon: FileCheck },
               { id: 'communication', label: 'Faculty Communication', icon: MessageSquare },
+              { id: 'outlook-mail', label: 'Outlook Mail & Contacts', icon: Mail, badge: 'M365' },
               { id: 'book', label: 'Book Faculty Slot', icon: CalendarPlus },
               { id: 'my-appointments', label: 'My Consultations', icon: CalendarCheck2, badgeCount: pendingCount },
               { id: 'faculty-directory', label: 'Faculty Directory', icon: Users },
@@ -63,6 +72,7 @@ export const Sidebar: React.FC<Props> = ({ currentTab, onSelectTab, pendingCount
               { id: 'attendance', label: 'Student Attendance Register', icon: ClipboardCheck },
               { id: 'submissions', label: 'Assignment Grading', icon: FileCheck },
               { id: 'communication', label: 'Student Doubt Clearance', icon: MessageSquare },
+              { id: 'outlook-mail', label: 'Outlook Mail & Contacts', icon: Mail, badge: 'M365' },
               { id: 'my-appointments', label: 'Appointment Requests', icon: CalendarCheck2, badgeCount: pendingCount },
               { id: 'manage-slots', label: 'Office Hours & Availability', icon: CalendarPlus },
               { id: 'faculty-hr', label: 'My Attendance & HR Hub', icon: UserCheck, badge: 'HR' },
@@ -98,7 +108,28 @@ export const Sidebar: React.FC<Props> = ({ currentTab, onSelectTab, pendingCount
   const navSections = getNavItems();
 
   return (
-    <aside className="w-64 bg-[#1B2A4A] text-slate-200 shrink-0 min-h-[calc(100vh-80px)] flex flex-col justify-between border-r border-slate-700 shadow-md">
+    <>
+      {/* Mobile Navigation Bar */}
+      <div className="md:hidden bg-[#1B2A4A] text-white px-4 py-2.5 flex items-center justify-between border-b border-slate-700">
+        <div className="flex items-center gap-2 text-xs font-bold">
+          <span className="text-amber-300 font-mono uppercase">{role} Menu</span>
+          <span className="text-slate-400">•</span>
+          <span className="truncate max-w-[180px]">{user?.name}</span>
+        </div>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+          className="px-2.5 py-1 bg-[#121C33] border border-slate-600 rounded text-xs font-bold text-amber-300"
+        >
+          {mobileMenuOpen ? 'Close ✕' : 'Menu ☰'}
+        </button>
+      </div>
+
+      <aside
+        className={`${
+          mobileMenuOpen ? 'flex' : 'hidden'
+        } md:flex w-full md:w-64 bg-[#1B2A4A] text-slate-200 shrink-0 md:min-h-[calc(100vh-80px)] flex-col justify-between border-r border-slate-700 shadow-md`}
+      >
       {/* Upper Navigation */}
       <div className="py-4">
         {/* User mini badge summary */}
@@ -110,9 +141,10 @@ export const Sidebar: React.FC<Props> = ({ currentTab, onSelectTab, pendingCount
               className="w-10 h-10 rounded-full object-cover border border-[#C59B27]"
             />
             <div className="min-w-0 flex-1">
-              <div className="text-xs font-bold text-white truncate">{user?.name}</div>
-              <div className="text-[10px] text-amber-300 font-mono">{user?.identifier}</div>
-              <div className="text-[10px] text-slate-400 truncate mt-0.5">{user?.department}</div>
+              <div className="text-xs font-bold text-white truncate" data-erp-user-name={user?.name}>{user?.name}</div>
+              <div className="text-[10px] text-amber-300 font-mono" data-erp-user-id={user?.identifier}>{user?.identifier}</div>
+              <div className="text-[10px] text-slate-300 font-mono truncate" data-erp-user-email={user?.email}>{user?.email}</div>
+              <div className="text-[10px] text-slate-400 truncate mt-0.5" data-erp-user-role={user?.role}>{user?.department}</div>
             </div>
           </div>
         </div>
@@ -131,7 +163,7 @@ export const Sidebar: React.FC<Props> = ({ currentTab, onSelectTab, pendingCount
                   return (
                     <li key={item.id}>
                       <button
-                        onClick={() => onSelectTab(item.id)}
+                        onClick={() => handleSelect(item.id, item.label)}
                         data-testid={`nav-${item.id}`}
                         aria-label={`Navigate to ${item.label}`}
                         className={`w-full flex items-center justify-between px-3 py-2 text-xs font-medium rounded transition-all ${
@@ -226,5 +258,6 @@ export const Sidebar: React.FC<Props> = ({ currentTab, onSelectTab, pendingCount
         </button>
       </div>
     </aside>
+    </>
   );
 };

@@ -11,10 +11,11 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 @router.post("/login", response_model=Token)
 def login(req: LoginRequest, db: Session = Depends(get_db)):
-    # Search by identifier or email
+    # Search by identifier or email (case-insensitive)
+    ident = req.identifier.strip()
     user = db.query(User).filter(
-        (User.identifier == req.identifier.strip()) | 
-        (User.email.ilike(req.identifier.strip()))
+        (User.identifier.ilike(ident)) |
+        (User.email.ilike(ident))
     ).first()
 
     if not user:
@@ -28,6 +29,9 @@ def login(req: LoginRequest, db: Session = Depends(get_db)):
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid Roll No / Faculty ID / Email or Password"
         )
+
+    if user.status == "INACTIVE":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account has been deactivated.")
 
     access_token = create_access_token(
         data={"sub": user.identifier, "role": user.role, "user_id": user.id}

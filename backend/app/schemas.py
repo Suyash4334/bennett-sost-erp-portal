@@ -32,6 +32,8 @@ class UserBase(BaseModel):
     avatar_url: Optional[str] = None
     cgpa_or_experience: Optional[str] = None
     semester: Optional[int] = None
+    academic_year: Optional[int] = None
+    batch: Optional[str] = None
     status: Optional[str] = "ACTIVE"
 
 class UserCreate(UserBase):
@@ -103,6 +105,17 @@ class AppointmentResponse(BaseModel):
         from_attributes = True
 
 # Notice Schemas
+class NoticeCreate(BaseModel):
+    title: str
+    category: Optional[str] = "ACADEMIC"
+    date: Optional[str] = None
+    content: str
+    is_pinned: Optional[bool] = False
+    target_role: Optional[str] = "ALL"
+    department: Optional[str] = "All Departments"
+    target_year: Optional[int] = None
+    target_batch: Optional[str] = None
+
 class NoticeResponse(BaseModel):
     id: int
     title: str
@@ -111,10 +124,21 @@ class NoticeResponse(BaseModel):
     content: str
     posted_by: str
     is_pinned: bool
+    target_role: Optional[str] = "ALL"
+    department: Optional[str] = "All Departments"
+    target_year: Optional[int] = None
+    target_batch: Optional[str] = None
+    author_id: Optional[int] = None
     created_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
+
+class UserProfileSelfUpdate(BaseModel):
+    phone: Optional[str] = None
+    specialization: Optional[str] = None
+    cabin_room: Optional[str] = None
+    avatar_url: Optional[str] = None
 
 # ERP Stats Schemas
 class ERPStats(BaseModel):
@@ -131,6 +155,7 @@ class CourseCreate(BaseModel):
     name: str
     department: str
     semester: int
+    academic_year: Optional[int] = None
     credits: Optional[int] = 4
     faculty_id: int
     section: Optional[str] = "Sec-A"
@@ -141,6 +166,7 @@ class CourseUpdate(BaseModel):
     name: Optional[str] = None
     department: Optional[str] = None
     semester: Optional[int] = None
+    academic_year: Optional[int] = None
     credits: Optional[int] = None
     faculty_id: Optional[int] = None
     section: Optional[str] = None
@@ -152,6 +178,7 @@ class CourseResponse(BaseModel):
     name: str
     department: str
     semester: int
+    academic_year: Optional[int] = None
     credits: int
     faculty_id: int
     section: Optional[str] = "Sec-A"
@@ -217,6 +244,8 @@ class AttendanceStudentRosterItem(BaseModel):
     identifier: str
     name: str
     avatar_url: Optional[str] = None
+    academic_year: Optional[int] = None
+    batch: Optional[str] = None
     total_classes: int
     attended_classes: int
     percentage: float
@@ -243,6 +272,22 @@ class StudentAttendanceSummaryResponse(BaseModel):
     recent_records: List[AttendanceRecordResponse]
 
 # Submission & Assignment Schemas
+class SubmissionHistoryItem(BaseModel):
+    version: int
+    original_filename: Optional[str] = None
+    file_size: Optional[int] = None
+    submitted_at: Optional[str] = None
+    status: Optional[str] = None
+    submission_text: Optional[str] = None
+
+class SubmittedFileItem(BaseModel):
+    index: int
+    original_filename: str
+    file_size: int
+    mime_type: Optional[str] = None
+    sha256: Optional[str] = None
+    download_url: Optional[str] = None
+
 class SubmissionResponse(BaseModel):
     id: int
     assignment_id: int
@@ -250,9 +295,20 @@ class SubmissionResponse(BaseModel):
     submission_text: Optional[str] = None
     attachment_name: Optional[str] = None
     attachment_url: Optional[str] = None
+    original_filename: Optional[str] = None
+    file_size: Optional[int] = None
+    mime_type: Optional[str] = None
+    file_sha256: Optional[str] = None
+    version: int = 1
+    is_late: bool = False
+    has_pdf: bool = False
+    file_download_url: Optional[str] = None
+    submitted_files: Optional[List[SubmittedFileItem]] = None
+    submission_history: Optional[List[Dict[str, Any]]] = None
     status: str
     marks_awarded: Optional[int] = None
     faculty_feedback: Optional[str] = None
+    evaluated_by: Optional[int] = None
     submitted_at: Optional[datetime] = None
     graded_at: Optional[datetime] = None
     student: Optional[UserResponse] = None
@@ -264,10 +320,37 @@ class AssignmentCreate(BaseModel):
     course_id: int
     title: str
     description: str
+    instructions: Optional[str] = None
     due_date: str
     total_marks: Optional[int] = 50
-    submission_format: Optional[str] = "PDF / Zip / GitHub Link"
+    submission_format: Optional[str] = "PDF Document (.pdf)"
     attachment_hint: Optional[str] = None
+    allow_resubmission: Optional[bool] = True
+    max_file_size_mb: Optional[int] = 10
+    academic_year: Optional[str] = None
+    target_section: Optional[str] = None
+    target_batch: Optional[str] = "All Batches"
+    student_group: Optional[str] = "All Students"
+    allowed_formats: Optional[str] = "PDF"
+    allow_multiple_files: Optional[bool] = False
+    max_files: Optional[int] = 1
+
+class AssignmentUpdate(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    instructions: Optional[str] = None
+    due_date: Optional[str] = None
+    total_marks: Optional[int] = None
+    submission_format: Optional[str] = None
+    allow_resubmission: Optional[bool] = None
+    max_file_size_mb: Optional[int] = None
+    academic_year: Optional[str] = None
+    target_section: Optional[str] = None
+    target_batch: Optional[str] = None
+    student_group: Optional[str] = None
+    allowed_formats: Optional[str] = None
+    allow_multiple_files: Optional[bool] = None
+    max_files: Optional[int] = None
 
 class AssignmentResponse(BaseModel):
     id: int
@@ -275,14 +358,31 @@ class AssignmentResponse(BaseModel):
     faculty_id: int
     title: str
     description: str
+    instructions: Optional[str] = None
     due_date: str
     total_marks: int
     submission_format: str
     attachment_hint: Optional[str] = None
+    reference_file_name: Optional[str] = None
+    reference_file_size: Optional[int] = None
+    has_reference_pdf: bool = False
+    reference_download_url: Optional[str] = None
+    allow_resubmission: bool = True
+    max_file_size_mb: int = 10
+    academic_year: Optional[str] = "3rd Year"
+    target_section: Optional[str] = "Sec-A"
+    target_batch: Optional[str] = "All Batches"
+    student_group: Optional[str] = "All Students"
+    allowed_formats: Optional[str] = "PDF"
+    allow_multiple_files: bool = False
+    max_files: int = 1
     created_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
     course: Optional[CourseResponse] = None
     faculty: Optional[UserResponse] = None
     submissions_count: Optional[int] = 0
+    evaluated_count: Optional[int] = 0
+    enrolled_students_count: Optional[int] = 0
     my_submission: Optional[SubmissionResponse] = None
 
     class Config:
@@ -294,8 +394,23 @@ class SubmissionCreate(BaseModel):
     attachment_url: Optional[str] = None
 
 class SubmissionGradeRequest(BaseModel):
-    marks_awarded: int
+    marks_awarded: Optional[int] = None
     faculty_feedback: Optional[str] = None
+    status: Optional[str] = "GRADED" # "GRADED", "EVALUATED", "UNDER_REVIEW", "RESUBMISSION_REQUIRED"
+
+class AssignmentStudentStatusItem(BaseModel):
+    student: UserResponse
+    has_submitted: bool
+    submission: Optional[SubmissionResponse] = None
+
+class AssignmentRosterOverviewResponse(BaseModel):
+    assignment: AssignmentResponse
+    total_enrolled: int
+    submitted_count: int
+    missing_count: int
+    late_count: int
+    evaluated_count: int
+    students: List[AssignmentStudentStatusItem]
 
 # Communication Bridge Schemas
 class MessageSendRequest(BaseModel):

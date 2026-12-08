@@ -7,7 +7,8 @@ from .seed_academic import seed_academic_structure
 from .routers import (
     auth, appointments, slots, users, schedule, attendance,
     submissions, communication, faculty_hr, gradebook, notifications,
-    calendar, admin_management, insights, agent_meta
+    calendar, admin_management, insights, agent_meta,
+    admin_people, admin_academics, admin_imports,
 )
 
 # Initialize database schema & seed
@@ -19,9 +20,9 @@ except Exception as e:
     print(f"Database seed notice: {e}")
 
 app = FastAPI(
-    title="College ERP Portal - University Academic Operating System API",
+    title="Bennett University ERP Portal - Academic Operating System API",
     description="""
-# College ERP & Academic Operating System API
+# Bennett University — Academic Operating System API
 An enterprise-grade, role-based REST API powering a university academic ecosystem across three hierarchical tiers:
 - **ADMIN**: Academic ecosystem oversight, faculty workload balancing, course curriculum & section allocation.
 - **FACULTY**: Course gradebook matrix, tests & examinations, schedule-linked attendance requirements, student consultations, faculty HR logs.
@@ -52,15 +53,19 @@ else:
     # Development defaults — tighten this for production
     ALLOWED_ORIGINS = [
         "http://localhost:5173",
+        "http://localhost:5174",
         "http://localhost:3000",
         "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
         "http://127.0.0.1:3000",
         "http://localhost:8000",
+        "http://127.0.0.1:8000",
     ]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
+    allow_origin_regex=r"^(chrome-extension|moz-extension)://.*$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept"],
@@ -77,6 +82,7 @@ app.include_router(users.router)
 app.include_router(schedule.router)
 app.include_router(attendance.router)
 app.include_router(submissions.router)
+app.include_router(submissions.assignments_router)
 app.include_router(communication.router)
 app.include_router(faculty_hr.router)
 app.include_router(gradebook.router)
@@ -84,6 +90,9 @@ app.include_router(notifications.router)
 app.include_router(calendar.router)
 app.include_router(admin_management.router)
 app.include_router(insights.router)
+app.include_router(admin_people.router)
+app.include_router(admin_academics.router)
+app.include_router(admin_imports.router)
 
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse

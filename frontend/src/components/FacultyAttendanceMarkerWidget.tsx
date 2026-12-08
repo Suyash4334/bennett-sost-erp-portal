@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { api } from '../services/api';
-import { FacultyAttendanceRecord, FacultyHRSummary } from '../types';
+import { Course, FacultyAttendanceRecord, FacultyHRSummary } from '../types';
 import {
   Clock,
   CheckCircle2,
@@ -36,6 +36,10 @@ export const FacultyAttendanceMarkerWidget: React.FC<Props> = ({
   const [dutyNotes, setDutyNotes] = useState<string>('');
   const [successToast, setSuccessToast] = useState<string | null>(null);
   const [showNotesInput, setShowNotesInput] = useState(false);
+  const [assignedCourses, setAssignedCourses] = useState<Course[]>([]);
+  const [quickYearFilter, setQuickYearFilter] = useState<number | null>(null);
+  const [quickBatchFilter, setQuickBatchFilter] = useState<string>('');
+  const [quickCourseId, setQuickCourseId] = useState<number | null>(null);
 
   // Live Clock
   useEffect(() => {
@@ -84,7 +88,18 @@ export const FacultyAttendanceMarkerWidget: React.FC<Props> = ({
 
   useEffect(() => {
     loadHRSummary();
+    api.getAttendanceCourses().then(setAssignedCourses).catch(() => {});
   }, []);
+
+  const yearFilteredCourses = assignedCourses.filter((c) => {
+    if (quickYearFilter && c.academic_year !== quickYearFilter) return false;
+    return true;
+  });
+
+  const filteredQuickCourses = yearFilteredCourses.filter((c) => {
+    if (quickCourseId && c.id !== quickCourseId) return false;
+    return true;
+  });
 
   const handlePunch = async (action: 'CHECK_IN' | 'CHECK_OUT' | 'MARK_TODAY', status: string = 'PRESENT') => {
     try {
@@ -391,6 +406,75 @@ export const FacultyAttendanceMarkerWidget: React.FC<Props> = ({
               <span className="text-[10px] text-slate-400 block">
                 Used: {summary.leave_balances?.duty?.used || 0} / 15
               </span>
+            </div>
+          </div>
+        )}
+
+        {/* Quick SOST Year & Batch Duty Course Filter */}
+        {assignedCourses.length > 0 && (
+          <div className="mt-3 pt-3 border-t border-slate-200 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="font-bold uppercase tracking-wider text-slate-600 text-[10px]">
+                Assigned SOST Batches &amp; Courses
+              </span>
+              <div className="flex items-center gap-1 flex-wrap">
+                {[null, 1, 2, 3, 4].map((yr) => (
+                  <button
+                    key={String(yr)}
+                    type="button"
+                    onClick={() => {
+                      setQuickYearFilter(yr);
+                      setQuickBatchFilter('');
+                      setQuickCourseId(null);
+                    }}
+                    className={`px-2 py-0.5 rounded text-[10px] font-bold border transition ${
+                      quickYearFilter === yr
+                        ? 'bg-[#1B2A4A] text-amber-300 border-[#1B2A4A]'
+                        : 'bg-white text-slate-600 border-slate-300 hover:border-[#1B2A4A]'
+                    }`}
+                  >
+                    {yr === null ? 'All Years' : `Year ${yr}`}
+                  </button>
+                ))}
+                <select
+                  value={quickBatchFilter}
+                  onChange={(e) => setQuickBatchFilter(e.target.value)}
+                  className="bg-white border border-slate-300 rounded px-1.5 py-0.5 text-[10px] font-mono font-bold text-slate-700"
+                >
+                  <option value="">All Batches (B01–B10)</option>
+                  {['B01', 'B02', 'B03', 'B04', 'B05', 'B06', 'B07', 'B08', 'B09', 'B10'].map((b) => (
+                    <option key={b} value={quickYearFilter ? `Y${quickYearFilter}-${b}` : b}>
+                      {quickYearFilter ? `Y${quickYearFilter}-${b}` : b}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={quickCourseId || ''}
+                  onChange={(e) => setQuickCourseId(e.target.value ? Number(e.target.value) : null)}
+                  className="bg-white border border-slate-300 rounded px-1.5 py-0.5 text-[10px] font-semibold text-slate-700 max-w-[190px]"
+                >
+                  <option value="">All Subjects ({yearFilteredCourses.length})</option>
+                  {yearFilteredCourses.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.code} — {c.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {filteredQuickCourses.map((c) => (
+                <span
+                  key={c.id}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white border border-slate-300 rounded text-[11px] text-slate-800 shadow-2xs"
+                >
+                  <span className="font-mono font-bold text-[#6B1D2F]">{c.code}</span>
+                  <span className="font-semibold truncate max-w-[180px]">{c.name}</span>
+                  <span className="px-1.5 py-0.2 bg-amber-100 text-amber-900 rounded font-mono text-[10px] font-bold">
+                    {quickBatchFilter || `Y${c.academic_year || Math.ceil(c.semester / 2)} • B01–B10`}
+                  </span>
+                </span>
+              ))}
             </div>
           </div>
         )}

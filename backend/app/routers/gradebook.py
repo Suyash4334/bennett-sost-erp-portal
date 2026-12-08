@@ -19,7 +19,7 @@ from ..schemas import (
     UserResponse,
 )
 from ..auth import get_current_user, get_current_active_faculty
-from ..permissions import get_course_or_404, assert_faculty_teaches_course
+from ..permissions import get_course_or_404, assert_faculty_teaches_course, is_department_chair
 
 router = APIRouter(prefix="/api/gradebook", tags=["Course Gradebook & Assessments"])
 
@@ -50,17 +50,22 @@ def grade_to_gpa_points(letter_grade: str) -> float:
 
 @router.get("/courses", response_model=List[CourseResponse])
 def get_gradebook_courses(
+    year: Optional[int] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role == "faculty":
-        return db.query(Course).filter(Course.faculty_id == current_user.id).all()
+    if current_user.role == "faculty" and not is_department_chair(current_user):
+        query = db.query(Course).filter(Course.faculty_id == current_user.id)
     elif current_user.role == "student":
         enrs = db.query(CourseEnrollment).filter(CourseEnrollment.student_id == current_user.id).all()
         c_ids = [e.course_id for e in enrs]
-        return db.query(Course).filter(Course.id.in_(c_ids)).all()
+        query = db.query(Course).filter(Course.id.in_(c_ids)) if c_ids else db.query(Course).filter(False)
     else:
-        return db.query(Course).all()
+        query = db.query(Course)
+
+    if year:
+        query = query.filter(Course.academic_year == year)
+    return query.order_by(Course.academic_year.asc(), Course.code.asc()).all()
 
 @router.post("/assessment", response_model=AssessmentResponse)
 def create_assessment(
@@ -72,7 +77,7 @@ def create_assessment(
     if not course:
         raise HTTPException(status_code=404, detail="Course not found")
 
-    if current_user.role == "faculty" and course.faculty_id != current_user.id:
+    if current_user.role == "faculty" and course.faculty_id != current_user.id and not is_department_chair(current_user):
         raise HTTPException(status_code=403, detail="You can only create assessments for your assigned courses")
 
     assessment = Assessment(
@@ -184,6 +189,11 @@ def record_grades(
 @router.get("/course/{course_id}", response_model=CourseGradebookResponse)
 def get_course_gradebook(
     course_id: int,
+    year: Optional[int] = None,
+    batch: Optional[str] = None,
+    search: Optional[str] = None,
+    sort_by: Optional[str] = "identifier",
+    order: Optional[str] = "asc",
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -192,36 +202,71 @@ def get_course_gradebook(
     assert_faculty_teaches_course(current_user, course)
 
     assessments = db.query(Assessment).filter(Assessment.course_id == course_id).order_by(Assessment.date.asc()).all()
+    assessment_ids = [a.id for a in assessments]
 
     # Get enrolled students
     enrollments = db.query(CourseEnrollment).filter(CourseEnrollment.course_id == course_id).all()
     student_ids = [e.student_id for e in enrollments]
-    students = db.query(User).filter(User.id.in_(student_ids)).order_by(User.identifier.asc()).all()
 
-    if not students:
-        # B-06 FIX: Auto-enroll only students matching department AND semester (not all dept students).
-        query = db.query(User).filter(User.role == "student", User.department == course.department)
-        if course.semester:
-            query = query.filter(User.semester == course.semester)
-        dept_students = query.all()
+    if not student_ids:
+        q_auto = db.query(User).filter(User.role == "student")
+        if course.academic_year:
+            q_auto = q_auto.filter(User.academic_year == course.academic_year)
+        else:
+            q_auto = q_auto.filter(User.department == course.department)
+            if course.semester:
+                q_auto = q_auto.filter(User.semester == course.semester)
+        dept_students = q_auto.all()
         for s in dept_students:
-            enr = CourseEnrollment(course_id=course_id, student_id=s.id)
-            db.add(enr)
+            db.add(CourseEnrollment(course_id=course_id, student_id=s.id))
         db.commit()
-        students = dept_students
+        student_ids = [s.id for s in dept_students]
 
-    # Map grades
+    stu_query = db.query(User).filter(User.id.in_(student_ids)) if student_ids else db.query(User).filter(False)
+    if year:
+        stu_query = stu_query.filter(User.academic_year == year)
+    if batch and batch.upper() not in ("ALL", "ALL BATCHES"):
+        b_clean = batch.strip().upper()
+        if b_clean.startswith("B") and len(b_clean) <= 3:
+            stu_query = stu_query.filter(User.batch.like(f"%-{b_clean}"))
+        else:
+            stu_query = stu_query.filter(User.batch == b_clean)
+    if search and search.strip():
+        pat = f"%{search.strip()}%"
+        stu_query = stu_query.filter(
+            (User.name.ilike(pat)) | (User.identifier.ilike(pat)) | (User.batch.ilike(pat))
+        )
+
+    students = stu_query.order_by(User.identifier.asc()).all()
+    filtered_student_ids = [s.id for s in students]
+
+    # Single bulk query for all GradeRecords across this course's assessments & filtered students
+    all_grades = (
+        db.query(GradeRecord)
+        .filter(
+            GradeRecord.assessment_id.in_(assessment_ids),
+            GradeRecord.student_id.in_(filtered_student_ids),
+        )
+        .all()
+        if (assessment_ids and filtered_student_ids)
+        else []
+    )
+    grade_lookup = {(g.student_id, g.assessment_id): g for g in all_grades}
+    grades_by_assessment: Dict[int, List[GradeRecord]] = {aid: [] for aid in assessment_ids}
+    for g in all_grades:
+        if g.marks_obtained is not None:
+            grades_by_assessment[g.assessment_id].append(g)
+
     grade_distribution = {"A+": 0, "A": 0, "B+": 0, "B": 0, "C": 0, "F": 0}
     student_rows = []
     student_percentages = []
 
-    # Calculate average for each assessment
     enhanced_assessments = []
     for ass in assessments:
-        ass_grades = db.query(GradeRecord).filter(GradeRecord.assessment_id == ass.id, GradeRecord.marks_obtained != None).all()
+        ass_grades = grades_by_assessment.get(ass.id, [])
         avg = round(sum(g.marks_obtained for g in ass_grades) / len(ass_grades), 1) if ass_grades else None
-        
-        ass_dict = AssessmentResponse(
+
+        enhanced_assessments.append(AssessmentResponse(
             id=ass.id,
             course_id=ass.course_id,
             faculty_id=ass.faculty_id,
@@ -236,8 +281,7 @@ def get_course_gradebook(
             faculty=ass.faculty,
             grades_count=len(ass_grades),
             average_marks=avg
-        )
-        enhanced_assessments.append(ass_dict)
+        ))
 
     for st in students:
         grades_map = {}
@@ -245,11 +289,7 @@ def get_course_gradebook(
         total_possible = 0.0
 
         for ass in assessments:
-            rec = db.query(GradeRecord).filter(
-                GradeRecord.assessment_id == ass.id,
-                GradeRecord.student_id == st.id
-            ).first()
-
+            rec = grade_lookup.get((st.id, ass.id))
             if rec:
                 grades_map[str(ass.id)] = {
                     "marks_obtained": rec.marks_obtained,
@@ -286,6 +326,20 @@ def get_course_gradebook(
             percentage=pct,
             final_grade=letter
         ))
+
+    sort_key = (sort_by or "identifier").lower()
+    is_desc = (order or "asc").lower() == "desc"
+    grade_rank = {"A+": 6, "A": 5, "B+": 4, "B": 3, "C": 2, "F": 1, "N/A": 0}
+    if sort_key == "name":
+        student_rows.sort(key=lambda r: r.student.name.lower(), reverse=is_desc)
+    elif sort_key in ("percentage", "marks", "score"):
+        student_rows.sort(key=lambda r: r.percentage, reverse=is_desc)
+    elif sort_key in ("grade", "final_grade"):
+        student_rows.sort(key=lambda r: (grade_rank.get(r.final_grade, 0), r.percentage), reverse=is_desc)
+    elif sort_key == "batch":
+        student_rows.sort(key=lambda r: (r.student.batch or "", r.student.identifier), reverse=is_desc)
+    else:
+        student_rows.sort(key=lambda r: r.student.identifier, reverse=is_desc)
 
     class_avg = round(sum(student_percentages) / len(student_percentages), 1) if student_percentages else 0.0
     highest = max(student_percentages) if student_percentages else 0.0

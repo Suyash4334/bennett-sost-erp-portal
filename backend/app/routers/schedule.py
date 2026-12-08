@@ -6,7 +6,7 @@ from ..database import get_db
 from ..models import User, ScheduleItem, Appointment, Course
 from ..schemas import ScheduleItemCreate, ScheduleItemResponse
 from ..auth import get_current_user
-from ..permissions import require_faculty_or_admin
+from ..permissions import require_faculty_or_admin, is_department_chair
 
 router = APIRouter(prefix="/api/schedule", tags=["Daily Schedule & Timetable"])
 
@@ -15,12 +15,59 @@ DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sun
 @router.get("/my", response_model=List[ScheduleItemResponse])
 def get_my_schedule(
     day_of_week: Optional[str] = None,
+    year: Optional[int] = None,
+    batch: Optional[str] = None,
+    course_code: Optional[str] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    query = db.query(ScheduleItem).filter(ScheduleItem.user_id == current_user.id)
+    if current_user.role == "admin" or is_department_chair(current_user):
+        # Admin & Department Chair can view all SOST faculty lecture/lab timetables across Years 1-4
+        faculty_ids = [r[0] for r in db.query(User.id).filter(User.role == "faculty").all()]
+        query = db.query(ScheduleItem).filter(ScheduleItem.user_id.in_(faculty_ids)) if faculty_ids else db.query(ScheduleItem).filter(False)
+    else:
+        query = db.query(ScheduleItem).filter(ScheduleItem.user_id == current_user.id)
+
     if day_of_week and day_of_week != "All":
         query = query.filter(ScheduleItem.day_of_week == day_of_week)
+
+    if year:
+        yr_codes = [c.code for c in db.query(Course).filter(Course.academic_year == year).all()]
+        if yr_codes:
+            query = query.filter(
+                (ScheduleItem.course_code.in_(yr_codes))
+                | (ScheduleItem.batch.ilike(f"%Y{year}-%"))
+            )
+        else:
+            query = query.filter(ScheduleItem.batch.ilike(f"%Y{year}-%"))
+
+    if batch and batch.upper() not in ("ALL", "ALL BATCHES"):
+        b_clean = batch.strip().upper()
+        # Handle faculty batch ranges like "Y2-B01 to Y2-B05" as well as exact batch strings
+        b_short = b_clean.split("-")[-1] if "-" in b_clean else b_clean
+        b_num = int(b_short[1:]) if (b_short.startswith("B") and b_short[1:].isdigit()) else None
+        items = query.order_by(ScheduleItem.start_time.asc()).all()
+        matched = []
+        for it in items:
+            raw_b = (it.batch or "").upper()
+            if b_clean in raw_b:
+                matched.append(it)
+            elif b_num is not None and " TO " in raw_b:
+                # e.g. "Y2-B01 TO Y2-B05"
+                yr_prefix = b_clean.split("-")[0] if "-" in b_clean else ""
+                if not yr_prefix or raw_b.startswith(yr_prefix):
+                    if b_num <= 5 and "B01" in raw_b and "B05" in raw_b:
+                        matched.append(it)
+                    elif b_num >= 6 and "B06" in raw_b and "B10" in raw_b:
+                        matched.append(it)
+        if course_code and course_code.upper() != "ALL":
+            cc = course_code.strip().upper()
+            matched = [it for it in matched if (it.course_code or "").upper() == cc]
+        return matched
+
+    if course_code and course_code.upper() != "ALL":
+        query = query.filter(ScheduleItem.course_code.ilike(course_code.strip()))
+
     return query.order_by(ScheduleItem.start_time.asc()).all()
 
 @router.get("/today")

@@ -12,6 +12,7 @@ import pytest
 
 _tmp_dir = tempfile.mkdtemp(prefix="erp_tests_")
 os.environ["ERP_DATABASE_URL"] = f"sqlite:///{os.path.join(_tmp_dir, 'test.db')}"
+os.environ["ERP_UPLOAD_DIR"] = os.path.join(_tmp_dir, "uploads")
 os.environ["ERP_SECRET_KEY"] = "test-secret-key-0123456789-abcdefghijklmnop"
 # Pin flags explicitly so a developer's local backend/.env cannot leak into tests.
 os.environ["ERP_DEMO_MODE"] = "false"

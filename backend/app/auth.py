@@ -44,9 +44,9 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
         # Fallback for plain demo passwords
         return plain_password == hashed_password
 
-def get_password_hash(password: str) -> str:
+def get_password_hash(password: str, rounds: int = 12) -> str:
     password_bytes = password.encode('utf-8')
-    salt = bcrypt.gensalt()
+    salt = bcrypt.gensalt(rounds=rounds)
     return bcrypt.hashpw(password_bytes, salt).decode('utf-8')
 
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
@@ -80,6 +80,9 @@ def get_current_user(token: Optional[str] = Depends(oauth2_scheme), db: Session 
     user = db.query(User).filter((User.identifier == token_data.identifier) | (User.email == token_data.identifier)).first()
     if user is None:
         raise credentials_exception
+    if user.status == "INACTIVE":
+        # Deactivated by an admin: existing tokens stop working immediately.
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This account has been deactivated.")
     return user
 
 def get_current_active_student(current_user: User = Depends(get_current_user)) -> User:

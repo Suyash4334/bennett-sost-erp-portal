@@ -19,7 +19,7 @@ fi
 
 # 3. Start Backend (serves API + SPA frontend on port 8000)
 echo "[1/3] Starting backend (FastAPI) on port 8000..."
-(cd backend && source venv/bin/activate && nohup uvicorn app.main:app --host 0.0.0.0 --port 8000 > backend.log 2>&1 &)
+(cd backend && ./run.sh > backend.log 2>&1 &)
 
 # 4. Start Vite Dev Server on port 5173
 echo "[2/3] Starting frontend dev server on port 5173..."

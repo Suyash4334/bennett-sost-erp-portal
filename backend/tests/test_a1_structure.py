@@ -17,6 +17,7 @@ from app.models import (
 NEW_TABLES = [
     "faculty_preferences", "faculty_unavailability", "course_offerings",
     "timetable_periods", "rooms", "sections", "programs", "departments",
+    "import_batches", "audit_logs",
 ]
 
 
@@ -25,7 +26,10 @@ def test_fresh_db_has_structure_and_is_stamped(db: Session) -> None:
     assert db.query(Department).count() >= 2
     assert db.query(Section).count() >= 2
     assert db.query(TimetablePeriod).count() == 40  # 5 days x 8 periods
-    assert db.execute(text("select version_num from alembic_version")).scalar() == "0002_academic_structure"
+    assert db.execute(text("select version_num from alembic_version")).scalar() in (
+        "0003_imports_and_audit",
+        "0004_pdf_submissions_and_notices",
+    )
 
 
 def test_demo_rows_are_flagged(db: Session) -> None:

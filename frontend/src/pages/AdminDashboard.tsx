@@ -10,11 +10,13 @@ import {
   FacultyLeaveRecord,
   FacultyAttendanceRecord,
   Course,
-  FacultyWorkloadItem
+  FacultyWorkloadItem,
+  AuditLogItem
 } from '../types';
 import { api } from '../services/api';
 import { StatusBadge, UrgencyBadge, ModeBadge } from '../components/StatusBadge';
 import { AppointmentDetailModal } from '../components/AppointmentDetailModal';
+import { YearBatchFilterBar } from '../components/YearBatchFilterBar';
 import {
   ShieldCheck,
   Building2,
@@ -58,19 +60,28 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
   // Appointments table filter
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [appYearFilter, setAppYearFilter] = useState<number | null>(null);
+  const [appBatchFilter, setAppBatchFilter] = useState<string>('');
   const [viewingAppointment, setViewingAppointment] = useState<Appointment | null>(null);
+
+  // Analytics Year / Batch / Subject filter
+  const [analyticsYear, setAnalyticsYear] = useState<number | null>(null);
+  const [analyticsBatch, setAnalyticsBatch] = useState<string>('');
+  const [analyticsCourseId, setAnalyticsCourseId] = useState<number | null>(null);
+  const [loadingAnalytics, setLoadingAnalytics] = useState(false);
 
   // Faculty HR & Attendance Hub State
   const [selectedDate, setSelectedDate] = useState<string>(new Date().toISOString().split('T')[0]);
   const [hrOverview, setHrOverview] = useState<AdminFacultyHROverview | null>(null);
   const [hrDeptFilter, setHrDeptFilter] = useState<string>('ALL');
   const [hrSearchTerm, setHrSearchTerm] = useState<string>('');
-  const [activeSection, setActiveSection] = useState<'ANALYTICS' | 'FACULTY_MANAGEMENT' | 'COURSE_MANAGEMENT' | 'HR_CONTROL' | 'APPOINTMENTS'>('ANALYTICS');
+  const [activeSection, setActiveSection] = useState<'ANALYTICS' | 'FACULTY_MANAGEMENT' | 'COURSE_MANAGEMENT' | 'HR_CONTROL' | 'APPOINTMENTS' | 'AUDIT_LOGS'>('ANALYTICS');
 
   // Institutional Analytics & Workload States
   const [analytics, setAnalytics] = useState<any>(null);
   const [workloads, setWorkloads] = useState<FacultyWorkloadItem[]>([]);
   const [courses, setCourses] = useState<Course[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
 
   // Add Faculty Modal State
   const [addFacultyOpen, setAddFacultyOpen] = useState(false);
@@ -135,7 +146,7 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
     try {
       setLoading(true);
       const queryDate = dateToQuery || selectedDate;
-      const [erpStats, apps, facs, hrData, analyticsData, workloadData, courseData, studentsData] = await Promise.all([
+      const [erpStats, apps, facs, hrData, analyticsData, workloadData, courseData, studentsData, logsData] = await Promise.all([
         api.getERPStats(),
         api.getMyAppointments(),
         api.getFacultyList(),
@@ -144,6 +155,7 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
         api.getFacultyWorkloads().catch(() => []),
         api.getAttendanceCourses().catch(() => []),
         api.getStudentList().catch(() => []),
+        api.getAuditLogs(60).catch(() => []),
       ]);
       setStats(erpStats);
       setAppointments(apps);
@@ -153,6 +165,7 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
       setWorkloads(workloadData || []);
       setCourses(courseData || []);
       setStudentList(studentsData || []);
+      setAuditLogs(logsData || []);
     } catch (err) {
       console.error('Error fetching admin dashboard data:', err);
     } finally {
@@ -163,6 +176,26 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
   useEffect(() => {
     loadData(selectedDate);
   }, [selectedDate]);
+
+  // Refetch institutional analytics when Year / Batch / Subject filter changes
+  useEffect(() => {
+    const fetchFilteredAnalytics = async () => {
+      try {
+        setLoadingAnalytics(true);
+        const data = await api.getInstitutionalAnalytics({
+          year: analyticsYear,
+          batch: analyticsBatch || undefined,
+          course_id: analyticsCourseId,
+        });
+        if (data) setAnalytics(data);
+      } catch (err) {
+        console.error('Failed to load filtered analytics:', err);
+      } finally {
+        setLoadingAnalytics(false);
+      }
+    };
+    fetchFilteredAnalytics();
+  }, [analyticsYear, analyticsBatch, analyticsCourseId]);
 
   // Handle open override modal
   const handleOpenOverride = (item: AdminFacultyAttendanceItem) => {
@@ -249,13 +282,21 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
   // Filtered Appointments
   const filteredApps = appointments.filter((app) => {
     const matchesStatus = statusFilter === 'ALL' || app.status === statusFilter;
+    const matchesYear = !appYearFilter || app.student?.academic_year === appYearFilter;
+    const matchesBatch =
+      !appBatchFilter ||
+      (appBatchFilter.startsWith('B')
+        ? (app.student?.batch || '').endsWith(`-${appBatchFilter}`)
+        : app.student?.batch === appBatchFilter);
     const matchesSearch =
       searchTerm === '' ||
       app.appointment_code.toLowerCase().includes(searchTerm.toLowerCase()) ||
       app.student?.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      app.student?.identifier.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (app.student?.batch || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
       app.faculty?.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       app.purpose_category.toLowerCase().includes(searchTerm.toLowerCase());
-    return matchesStatus && matchesSearch;
+    return matchesStatus && matchesYear && matchesBatch && matchesSearch;
   });
 
   // Filtered Faculty HR items
@@ -524,24 +565,83 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
             <CalendarCheck2 className="w-4 h-4 text-blue-700" />
             <span>Consultations Ledger ({appointments.length})</span>
           </button>
+
+          <button
+            onClick={() => setActiveSection('AUDIT_LOGS')}
+            data-testid="admin-tab-audit-logs"
+            className={`px-3.5 py-2.5 text-xs font-bold border-b-2 transition flex items-center gap-1.5 whitespace-nowrap ${
+              activeSection === 'AUDIT_LOGS'
+                ? 'border-[#C59B27] text-[#1B2A4A] bg-amber-50/50'
+                : 'border-transparent text-slate-500 hover:text-slate-800'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4 text-[#6B1D2F]" />
+            <span>Audit & Security Trail ({auditLogs.length})</span>
+          </button>
         </div>
       </div>
 
       {/* ===================== SECTION: INSTITUTIONAL ANALYTICS & PULSE ===================== */}
       {activeSection === 'ANALYTICS' && (
         <div className="space-y-6">
+          {/* SOST Year & Batch Analytics Filter Bar */}
+          <div className="bg-white border border-slate-300 rounded shadow-sm p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-[#1B2A4A]" />
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-800">
+                  SOST Institutional Analytics Scope
+                </span>
+                {loadingAnalytics && (
+                  <span className="text-[10px] text-amber-700 font-semibold animate-pulse">
+                    Recalculating cohort metrics...
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] font-mono text-slate-600">
+                Active Scope:{' '}
+                <strong className="text-[#6B1D2F]">
+                  {[
+                    analyticsYear ? `Year ${analyticsYear}` : null,
+                    analyticsBatch || null,
+                    analyticsCourseId
+                      ? courses.find((c) => c.id === analyticsCourseId)?.code || `Course #${analyticsCourseId}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' • ') || 'Campus-Wide (4 Years • 40 Batches • 12 Subjects)'}
+                </strong>
+              </span>
+            </div>
+            <YearBatchFilterBar
+              selectedYear={analyticsYear}
+              onYearChange={(yr) => {
+                setAnalyticsYear(yr);
+                setAnalyticsCourseId(null);
+              }}
+              selectedBatch={analyticsBatch}
+              onBatchChange={setAnalyticsBatch}
+              courses={courses}
+              selectedCourseId={analyticsCourseId}
+              onCourseChange={setAnalyticsCourseId}
+              resultCount={analytics?.summary?.total_students ?? stats?.total_students ?? 0}
+              resultLabel="Students in Scope"
+              compact
+            />
+          </div>
+
           {/* Executive Pulse Strip */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="bg-white p-4 rounded border border-slate-300 shadow-xs">
               <div className="flex items-center justify-between text-slate-500 text-xs">
-                <span className="font-bold uppercase tracking-wider">Campus Enrollment</span>
+                <span className="font-bold uppercase tracking-wider">SOST Enrollment</span>
                 <GraduationCap className="w-4 h-4 text-indigo-600" />
               </div>
               <div className="text-2xl font-black text-slate-900 mt-2">
-                {analytics?.summary?.total_students || stats?.total_students || 3} Students
+                {analytics?.summary?.total_students ?? stats?.total_students ?? 0} Students
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
-                {analytics?.summary?.total_enrollments || 6} Total Active Course Enrollments
+                {analytics?.summary?.total_batches ?? 40} Batches • {analytics?.summary?.total_enrollments ?? 0} Course Enrollments
               </div>
             </div>
 
@@ -551,10 +651,10 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
                 <Users className="w-4 h-4 text-emerald-600" />
               </div>
               <div className="text-2xl font-black text-slate-900 mt-2">
-                {analytics?.summary?.total_faculty || stats?.total_faculty || 5} Professors
+                {analytics?.summary?.total_faculty ?? stats?.total_faculty ?? 10} Professors
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
-                Across {courses.length || 4} Curricular Programs
+                Across {analytics?.summary?.total_courses ?? courses.length} Active SOST Courses
               </div>
             </div>
 
@@ -564,10 +664,10 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
                 <ClipboardCheck className="w-4 h-4 text-blue-600" />
               </div>
               <div className="text-2xl font-black text-blue-800 mt-2">
-                {analytics?.attendance_health?.compliance_rate || 88.5}%
+                {analytics?.attendance_health?.compliance_rate ?? 0}%
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
-                {analytics?.attendance_health?.critical_risk_count || 1} Students Below 75% Rule
+                {analytics?.attendance_health?.critical_risk_count ?? 0} Students Below 75% Rule
               </div>
             </div>
 
@@ -577,139 +677,209 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
                 <Award className="w-4 h-4 text-amber-600" />
               </div>
               <div className="text-2xl font-black text-amber-700 mt-2">
-                {analytics?.academics_and_grading?.grading_completion_rate || 75.0}%
+                {analytics?.academics_and_grading?.grading_completion_rate ?? 0}%
               </div>
               <div className="text-[11px] text-slate-500 mt-0.5">
-                {analytics?.academics_and_grading?.graded_submissions || 2} of {analytics?.academics_and_grading?.total_submissions || 3} evaluated
+                {analytics?.academics_and_grading?.graded_submissions ?? 0} of {analytics?.academics_and_grading?.total_submissions ?? 0} evaluated
               </div>
             </div>
           </div>
 
           {/* Institutional Health Breakdown */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* Left 6: Campus Attendance Standing */}
-            <div className="lg:col-span-6 bg-white border border-slate-300 rounded shadow-sm overflow-hidden">
-              <div className="bg-[#121C33] text-white px-4 py-2.5 flex items-center justify-between border-b-2 border-[#C59B27]">
-                <div className="flex items-center gap-2">
-                  <ClipboardCheck className="w-4 h-4 text-[#C59B27]" />
-                  <h3 className="text-xs font-bold uppercase tracking-wider">
-                    Statutory Attendance Audit & Detention Risk
-                  </h3>
+          {(() => {
+            const totalSt = Math.max(analytics?.summary?.total_students ?? 1, 1);
+            const healthyCnt = analytics?.attendance_health?.eligible_healthy_count ?? 0;
+            const borderCnt = analytics?.attendance_health?.borderline_count ?? 0;
+            const critCnt = analytics?.attendance_health?.critical_risk_count ?? 0;
+            const healthyPct = Math.round((healthyCnt / totalSt) * 100);
+            const borderPct = Math.round((borderCnt / totalSt) * 100);
+            const critPct = Math.round((critCnt / totalSt) * 100);
+            return (
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+                {/* Left 6: Campus Attendance Standing */}
+                <div className="lg:col-span-6 bg-white border border-slate-300 rounded shadow-sm overflow-hidden">
+                  <div className="bg-[#121C33] text-white px-4 py-2.5 flex items-center justify-between border-b-2 border-[#C59B27]">
+                    <div className="flex items-center gap-2">
+                      <ClipboardCheck className="w-4 h-4 text-[#C59B27]" />
+                      <h3 className="text-xs font-bold uppercase tracking-wider">
+                        Statutory Attendance Audit &amp; Detention Risk
+                      </h3>
+                    </div>
+                    <span className="text-[10px] text-slate-300 font-mono">
+                      Min 75% Rule
+                    </span>
+                  </div>
+                  <div className="p-4 space-y-4">
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="font-semibold text-slate-700">Healthy Attendance (&ge; 78%)</span>
+                        <span className="font-bold text-emerald-700">
+                          {healthyCnt} Students ({healthyPct}%)
+                        </span>
+                      </div>
+                      <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
+                        <div className="bg-emerald-500 h-2.5 rounded-full transition-all" style={{ width: `${healthyPct}%` }}></div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="font-semibold text-slate-700">Borderline Warning (75% - 78%)</span>
+                        <span className="font-bold text-amber-600">
+                          {borderCnt} Students ({borderPct}%)
+                        </span>
+                      </div>
+                      <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
+                        <div className="bg-amber-500 h-2.5 rounded-full transition-all" style={{ width: `${borderPct}%` }}></div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="font-semibold text-slate-700">Critical Shortage (&lt; 75% Debarment Risk)</span>
+                        <span className="font-bold text-rose-700">
+                          {critCnt} Students ({critPct}%)
+                        </span>
+                      </div>
+                      <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
+                        <div className="bg-rose-600 h-2.5 rounded-full transition-all" style={{ width: `${critPct}%` }}></div>
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-slate-200 text-xs text-slate-600 flex items-center justify-between">
+                      <span>Dean Directive: Send advisory notice to students facing shortage.</span>
+                      <button
+                        onClick={() => onNavigate('attendance')}
+                        className="text-xs font-bold text-[#1B2A4A] hover:underline"
+                      >
+                        Open Student Attendance Register &rarr;
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <span className="text-[10px] text-slate-300 font-mono">
-                  Min 75% Rule
+
+                {/* Right 6: Academic Grading & Assessment Velocity */}
+                <div className="lg:col-span-6 bg-white border border-slate-300 rounded shadow-sm overflow-hidden">
+                  <div className="bg-[#121C33] text-white px-4 py-2.5 flex items-center justify-between border-b-2 border-[#C59B27]">
+                    <div className="flex items-center gap-2">
+                      <Award className="w-4 h-4 text-[#C59B27]" />
+                      <h3 className="text-xs font-bold uppercase tracking-wider">
+                        Academic Evaluation &amp; Gradebook Completion
+                      </h3>
+                    </div>
+                    <button
+                      onClick={() => onNavigate('gradebook')}
+                      className="text-[11px] text-amber-300 hover:text-white"
+                    >
+                      Gradebook Audit &rarr;
+                    </button>
+                  </div>
+                  <div className="p-4 space-y-4">
+                    <div className="grid grid-cols-2 gap-3 text-center">
+                      <div className="p-3 bg-slate-50 border rounded">
+                        <div className="text-[10px] text-slate-500 uppercase font-bold">Assessments Created</div>
+                        <div className="text-xl font-bold text-slate-900 mt-1">
+                          {analytics?.academics_and_grading?.total_assessments ?? 0}
+                        </div>
+                        <div className="text-[10px] text-slate-500">Quizzes, Mid-terms, Labs</div>
+                      </div>
+                      <div className="p-3 bg-slate-50 border rounded">
+                        <div className="text-[10px] text-slate-500 uppercase font-bold">Grades Awarded</div>
+                        <div className="text-xl font-bold text-emerald-700 mt-1">
+                          {analytics?.academics_and_grading?.total_grades_awarded ?? 0}
+                        </div>
+                        <div className="text-[10px] text-slate-500">Letter grades in registry</div>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="flex justify-between text-xs mb-1">
+                        <span className="font-semibold text-slate-700">Assignment Evaluation Rate</span>
+                        <span className="font-bold text-[#1B2A4A]">
+                          {analytics?.academics_and_grading?.grading_completion_rate ?? 0}% Completed
+                        </span>
+                      </div>
+                      <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
+                        <div
+                          className="bg-amber-500 h-3 rounded-full transition-all"
+                          style={{ width: `${analytics?.academics_and_grading?.grading_completion_rate ?? 0}%` }}
+                        ></div>
+                      </div>
+                    </div>
+
+                    <div className="text-[11px] text-slate-600 bg-slate-50 p-2.5 rounded border flex items-center justify-between">
+                      <span>Pending evaluations across cohort: <strong>{analytics?.academics_and_grading?.pending_submissions ?? 0}</strong> submissions</span>
+                      <button
+                        onClick={() => setActiveSection('FACULTY_MANAGEMENT')}
+                        className="text-indigo-700 font-bold hover:underline"
+                      >
+                        View Faculty Workloads &rarr;
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Year-by-Year SOST Cohort Breakdown Table */}
+          {analytics?.year_breakdown && analytics.year_breakdown.length > 0 && (
+            <div className="bg-white border border-slate-300 rounded shadow-sm overflow-hidden">
+              <div className="bg-[#1B2A4A] text-white px-4 py-2.5 flex items-center justify-between border-b-2 border-[#C59B27]">
+                <h3 className="text-xs font-bold uppercase tracking-wider">
+                  SOST Cohort Breakdown by Academic Year (Click any row to filter)
+                </h3>
+                <span className="text-[10px] font-mono text-amber-300">
+                  {analytics.year_breakdown.length} Academic Years Displayed
                 </span>
               </div>
-              <div className="p-4 space-y-4">
-                <div>
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="font-semibold text-slate-700">Healthy Attendance (&ge; 78%)</span>
-                    <span className="font-bold text-emerald-700">
-                      {analytics?.attendance_health?.eligible_healthy_count ?? 2} Students
-                    </span>
-                  </div>
-                  <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
-                    <div className="bg-emerald-500 h-2.5 rounded-full" style={{ width: '66%' }}></div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="font-semibold text-slate-700">Borderline Warning (75% - 78%)</span>
-                    <span className="font-bold text-amber-600">
-                      {analytics?.attendance_health?.borderline_count ?? 0} Students
-                    </span>
-                  </div>
-                  <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
-                    <div className="bg-amber-500 h-2.5 rounded-full" style={{ width: '15%' }}></div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="font-semibold text-slate-700">Critical Shortage (&lt; 75% Debarment Risk)</span>
-                    <span className="font-bold text-rose-700">
-                      {analytics?.attendance_health?.critical_risk_count ?? 1} Students
-                    </span>
-                  </div>
-                  <div className="w-full bg-slate-100 rounded-full h-2.5 overflow-hidden">
-                    <div className="bg-rose-600 h-2.5 rounded-full" style={{ width: '25%' }}></div>
-                  </div>
-                </div>
-
-                <div className="pt-3 border-t border-slate-200 text-xs text-slate-600 flex items-center justify-between">
-                  <span>Dean Directive: Send advisory notice to students facing shortage.</span>
-                  <button
-                    onClick={() => onNavigate('attendance')}
-                    className="text-xs font-bold text-[#1B2A4A] hover:underline"
-                  >
-                    Open Student Attendance Register &rarr;
-                  </button>
-                </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-100 border-b border-slate-200 text-slate-700 text-[10px] font-bold uppercase">
+                      <th className="py-2.5 px-3">Academic Year</th>
+                      <th className="py-2.5 px-3 text-center">Batches</th>
+                      <th className="py-2.5 px-3 text-center">Students</th>
+                      <th className="py-2.5 px-3 text-center">Healthy (&ge;78%)</th>
+                      <th className="py-2.5 px-3 text-center">Borderline (75–78%)</th>
+                      <th className="py-2.5 px-3 text-center">Shortage (&lt;75%)</th>
+                      <th className="py-2.5 px-3 text-center">Avg Attendance</th>
+                      <th className="py-2.5 px-3 text-right">Compliance Rate</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    {analytics.year_breakdown.map((row: any) => (
+                      <tr
+                        key={row.year}
+                        onClick={() => {
+                          setAnalyticsYear(analyticsYear === row.year ? null : row.year);
+                          setAnalyticsBatch('');
+                        }}
+                        className={`cursor-pointer transition ${
+                          analyticsYear === row.year ? 'bg-amber-50' : 'hover:bg-slate-50'
+                        }`}
+                      >
+                        <td className="py-2.5 px-3 font-bold text-[#1B2A4A]">
+                          Year {row.year} — B.Tech {2027 - row.year}
+                        </td>
+                        <td className="py-2.5 px-3 text-center font-mono font-bold">{row.batches}</td>
+                        <td className="py-2.5 px-3 text-center font-mono font-bold">{row.students}</td>
+                        <td className="py-2.5 px-3 text-center font-mono font-bold text-emerald-700">{row.healthy}</td>
+                        <td className="py-2.5 px-3 text-center font-mono font-bold text-amber-700">{row.borderline}</td>
+                        <td className="py-2.5 px-3 text-center font-mono font-bold text-rose-700">{row.critical}</td>
+                        <td className="py-2.5 px-3 text-center font-mono font-bold">{row.avg_attendance}%</td>
+                        <td className="py-2.5 px-3 text-right">
+                          <span className="px-2 py-0.5 rounded bg-blue-50 text-blue-900 border border-blue-200 font-mono font-bold">
+                            {row.compliance_rate}%
+                          </span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
-
-            {/* Right 6: Academic Grading & Assessment Velocity */}
-            <div className="lg:col-span-6 bg-white border border-slate-300 rounded shadow-sm overflow-hidden">
-              <div className="bg-[#121C33] text-white px-4 py-2.5 flex items-center justify-between border-b-2 border-[#C59B27]">
-                <div className="flex items-center gap-2">
-                  <Award className="w-4 h-4 text-[#C59B27]" />
-                  <h3 className="text-xs font-bold uppercase tracking-wider">
-                    Academic Evaluation & Gradebook Completion
-                  </h3>
-                </div>
-                <button
-                  onClick={() => onNavigate('gradebook')}
-                  className="text-[11px] text-amber-300 hover:text-white"
-                >
-                  Gradebook Audit &rarr;
-                </button>
-              </div>
-              <div className="p-4 space-y-4">
-                <div className="grid grid-cols-2 gap-3 text-center">
-                  <div className="p-3 bg-slate-50 border rounded">
-                    <div className="text-[10px] text-slate-500 uppercase font-bold">Assessments Created</div>
-                    <div className="text-xl font-bold text-slate-900 mt-1">
-                      {analytics?.academics_and_grading?.total_assessments || 8}
-                    </div>
-                    <div className="text-[10px] text-slate-500">Quizzes, Mid-terms, Labs</div>
-                  </div>
-                  <div className="p-3 bg-slate-50 border rounded">
-                    <div className="text-[10px] text-slate-500 uppercase font-bold">Grades Awarded</div>
-                    <div className="text-xl font-bold text-emerald-700 mt-1">
-                      {analytics?.academics_and_grading?.total_grades_awarded || 10}
-                    </div>
-                    <div className="text-[10px] text-slate-500">Letter grades in registry</div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-xs mb-1">
-                    <span className="font-semibold text-slate-700">Assignment Evaluation Rate</span>
-                    <span className="font-bold text-[#1B2A4A]">
-                      {analytics?.academics_and_grading?.grading_completion_rate || 75.0}% Completed
-                    </span>
-                  </div>
-                  <div className="w-full bg-slate-100 rounded-full h-3 overflow-hidden">
-                    <div
-                      className="bg-amber-500 h-3 rounded-full transition-all"
-                      style={{ width: `${analytics?.academics_and_grading?.grading_completion_rate || 75}%` }}
-                    ></div>
-                  </div>
-                </div>
-
-                <div className="text-[11px] text-slate-600 bg-slate-50 p-2.5 rounded border flex items-center justify-between">
-                  <span>Pending evaluations across faculty: <strong>{analytics?.academics_and_grading?.pending_submissions || 1}</strong> submissions</span>
-                  <button
-                    onClick={() => setActiveSection('FACULTY_MANAGEMENT')}
-                    className="text-indigo-700 font-bold hover:underline"
-                  >
-                    View Faculty Workloads &rarr;
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -792,18 +962,47 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
                         </span>
                       </td>
                       <td className="py-3 px-3 text-right">
-                        <button
-                          onClick={() => {
+                        <div className="flex items-center justify-end gap-1.5">
+                          {(() => {
                             const fac = facultyList.find((f) => f.id === item.faculty_id);
-                            if (fac) {
-                              const hrItem: any = { faculty: fac };
-                              handleOpenOverride(hrItem);
-                            }
-                          }}
-                          className="px-2 py-1 bg-[#1B2A4A] text-white hover:bg-[#2D3F66] rounded text-[10px] font-semibold"
-                        >
-                          Override / Status
-                        </button>
+                            const isActive = (fac?.status || 'ACTIVE') === 'ACTIVE';
+                            return (
+                              <button
+                                onClick={async () => {
+                                  if (!fac) return;
+                                  const nextStatus = isActive ? 'INACTIVE' : 'ACTIVE';
+                                  try {
+                                    await api.updateFaculty(fac.id, { status: nextStatus });
+                                    showToast(`Faculty ${fac.name} status set to ${nextStatus}`);
+                                    await loadData();
+                                  } catch (err: any) {
+                                    alert(err.message || 'Failed to update faculty status');
+                                  }
+                                }}
+                                className={`px-2 py-1 rounded text-[10px] font-bold border ${
+                                  isActive
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300 hover:bg-rose-50 hover:text-rose-800 hover:border-rose-300'
+                                    : 'bg-rose-100 text-rose-800 border-rose-300 hover:bg-emerald-100'
+                                }`}
+                                title={isActive ? 'Click to Deactivate Account' : 'Click to Activate Account'}
+                              >
+                                {isActive ? 'ACTIVE' : 'INACTIVE'}
+                              </button>
+                            );
+                          })()}
+                          <button
+                            onClick={() => {
+                              const fac = facultyList.find((f) => f.id === item.faculty_id);
+                              if (fac) {
+                                const hrItem: any = { faculty: fac };
+                                handleOpenOverride(hrItem);
+                              }
+                            }}
+                            className="px-2 py-1 bg-[#1B2A4A] text-white hover:bg-[#2D3F66] rounded text-[10px] font-semibold"
+                          >
+                            HR Override
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -1249,6 +1448,18 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
             </div>
           </div>
 
+          <div className="p-3.5 bg-white border-b border-slate-200">
+            <YearBatchFilterBar
+              selectedYear={appYearFilter}
+              onYearChange={setAppYearFilter}
+              selectedBatch={appBatchFilter}
+              onBatchChange={setAppBatchFilter}
+              resultCount={filteredApps.length}
+              resultLabel="Appointments"
+              compact
+            />
+          </div>
+
           {loading ? (
             <div className="p-8 text-center text-slate-500 text-xs">Loading campus registry...</div>
           ) : filteredApps.length === 0 ? (
@@ -1259,7 +1470,7 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
                 <thead>
                   <tr className="bg-[#121C33] text-white text-[11px] font-semibold uppercase tracking-wider">
                     <th className="py-2.5 px-3">Token Code</th>
-                    <th className="py-2.5 px-3">Student Details</th>
+                    <th className="py-2.5 px-3">Student Details &amp; Batch</th>
                     <th className="py-2.5 px-3">Faculty / Guide</th>
                     <th className="py-2.5 px-3">Scheduled Date</th>
                     <th className="py-2.5 px-3">Purpose Category</th>
@@ -1275,7 +1486,19 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
                         {app.appointment_code}
                       </td>
                       <td className="py-2.5 px-3">
-                        <div className="font-bold text-slate-900">{app.student?.name}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-slate-900">{app.student?.name}</span>
+                          {app.student?.academic_year && (
+                            <span className="px-1.5 py-0.2 bg-[#1B2A4A] text-white rounded text-[9px] font-bold">
+                              Y{app.student.academic_year}
+                            </span>
+                          )}
+                          {app.student?.batch && (
+                            <span className="px-1.5 py-0.2 bg-amber-100 text-amber-900 border border-amber-300 rounded font-mono text-[9px] font-extrabold">
+                              {app.student.batch}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[10px] text-slate-500 font-mono">
                           {app.student?.identifier} • {app.student?.department}
                         </div>
@@ -1307,6 +1530,71 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
                           <span>Slip</span>
                         </button>
                       </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===================== SECTION: AUDIT & SECURITY TRAIL ===================== */}
+      {activeSection === 'AUDIT_LOGS' && (
+        <div className="bg-white border border-slate-300 rounded shadow-sm overflow-hidden">
+          <div className="bg-[#1B2A4A] text-white px-4 py-3 flex items-center justify-between border-b-2 border-[#C59B27]">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-[#C59B27]" />
+              <div>
+                <h3 className="text-xs font-bold uppercase tracking-wider">
+                  Institutional Audit Trail & Security Activity Logs
+                </h3>
+                <p className="text-[10px] text-slate-300">
+                  Immutable transactional log of administrative actions, faculty updates, PDF submissions, and evaluations
+                </p>
+              </div>
+            </div>
+            <span className="text-[11px] font-mono bg-black/30 px-2.5 py-1 rounded text-amber-300">
+              {auditLogs.length} Recent Events
+            </span>
+          </div>
+
+          {auditLogs.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500">
+              No audit log entries recorded yet.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-[#121C33] text-white text-[10px] font-semibold uppercase tracking-wider">
+                    <th className="py-2.5 px-3">ID</th>
+                    <th className="py-2.5 px-3">Timestamp (UTC)</th>
+                    <th className="py-2.5 px-3">Actor</th>
+                    <th className="py-2.5 px-3">Action Code</th>
+                    <th className="py-2.5 px-3">Entity</th>
+                    <th className="py-2.5 px-3">Event Summary</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {auditLogs.map((log) => (
+                    <tr key={log.id} className="hover:bg-slate-50">
+                      <td className="py-2.5 px-3 font-mono text-slate-500">#{log.id}</td>
+                      <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                        {new Date(log.created_at).toLocaleString()}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-slate-900 whitespace-nowrap">
+                        {log.actor_name}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="px-2 py-0.5 rounded bg-slate-100 text-[#1B2A4A] border border-slate-300 font-mono text-[10px] font-bold">
+                          {log.action}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                        {log.entity_type} {log.entity_id ? `#${log.entity_id}` : ''}
+                      </td>
+                      <td className="py-2.5 px-3 text-slate-800">{log.summary}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1600,7 +1888,7 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
                   <input
                     type="email"
                     required
-                    placeholder="faculty@git.ac.in"
+                    placeholder="faculty@bennett.edu.in"
                     value={newFacultyData.email}
                     onChange={(e) => setNewFacultyData({ ...newFacultyData, email: e.target.value })}
                     className="w-full bg-slate-50 border border-slate-300 rounded px-2.5 py-1.5 text-xs text-slate-900"

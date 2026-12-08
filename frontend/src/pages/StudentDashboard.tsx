@@ -26,8 +26,10 @@ import {
   AlertTriangle,
   Upload,
   Award,
-  CheckCircle2
+  CheckCircle2,
+  Mail
 } from 'lucide-react';
+import { OutlookMailHub } from '../components/OutlookMailHub';
 import {
   ScheduleItem,
   StudentAttendanceSummary,
@@ -121,11 +123,21 @@ export const StudentDashboard: React.FC<{ onNavigate: (tab: string, extra?: any)
               className="w-14 h-14 rounded-full object-cover border-2 border-[#C59B27] shadow"
             />
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-lg font-bold text-white tracking-tight">{user?.name}</h2>
                 <span className="bg-[#6B1D2F] text-amber-300 text-[10px] font-bold px-2 py-0.5 rounded border border-[#8C2B41] font-mono">
                   {user?.identifier}
                 </span>
+                {user?.academic_year && (
+                  <span className="bg-[#121C33] text-white text-[10px] font-bold px-2 py-0.5 rounded border border-slate-600">
+                    Year {user.academic_year}
+                  </span>
+                )}
+                {user?.batch && (
+                  <span className="bg-[#C59B27] text-slate-950 text-[10px] font-extrabold px-2 py-0.5 rounded font-mono">
+                    {user.batch}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-slate-300 mt-0.5">
                 {user?.designation || 'B.Tech Student'} • {user?.department}
@@ -166,6 +178,14 @@ export const StudentDashboard: React.FC<{ onNavigate: (tab: string, extra?: any)
             >
               <ClipboardCheck className="w-4 h-4 text-[#C59B27]" />
               <span>Attendance (75%)</span>
+            </button>
+            <button
+              onClick={() => onNavigate('outlook-mail')}
+              data-testid="student-outlook-quick-btn"
+              className="px-3.5 py-2 bg-[#0078D4] hover:bg-[#005A9E] text-white font-bold text-xs rounded shadow transition flex items-center justify-center gap-1.5 border border-sky-400"
+            >
+              <Mail className="w-4 h-4 text-white" />
+              <span>Outlook Mail</span>
             </button>
             <button
               onClick={() => {
@@ -301,6 +321,13 @@ export const StudentDashboard: React.FC<{ onNavigate: (tab: string, extra?: any)
           )}
         </div>
       )}
+
+      {/* INTEGRATED MICROSOFT OUTLOOK 365 MAIL & CONTACT DASHBOARD */}
+      <OutlookMailHub
+        compact
+        onOpenFullOutlook={() => onNavigate('outlook-mail')}
+        onMessageSent={loadData}
+      />
 
       {/* TODAY'S CLASS SCHEDULE TIMETABLE */}
       <div className="bg-white border border-slate-300 rounded shadow-sm overflow-hidden">

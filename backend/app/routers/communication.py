@@ -10,6 +10,7 @@ from ..schemas import (
     BroadcastSendRequest,
 )
 from ..auth import get_current_user, get_current_active_faculty
+from ..permissions import assert_faculty_teaches_course, assert_course_member
 
 router = APIRouter(prefix="/api/communication", tags=["Communication Bridge & Doubts"])
 
@@ -80,6 +81,33 @@ def get_thread_detail(
     if not parent:
         raise HTTPException(status_code=404, detail="Message thread not found")
 
+    if current_user.role != "admin":
+        is_participant = (parent.sender_id == current_user.id) or (parent.receiver_id == current_user.id)
+        is_course_broadcast = False
+        if parent.receiver_id is None and parent.course_id is not None:
+            if current_user.role == "student":
+                is_course_broadcast = (
+                    db.query(CourseEnrollment)
+                    .filter(
+                        CourseEnrollment.course_id == parent.course_id,
+                        CourseEnrollment.student_id == current_user.id,
+                    )
+                    .first()
+                    is not None
+                )
+            elif current_user.role == "faculty":
+                is_course_broadcast = (
+                    db.query(Course)
+                    .filter(Course.id == parent.course_id, Course.faculty_id == current_user.id)
+                    .first()
+                    is not None
+                )
+        if not (is_participant or is_course_broadcast):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="You are not authorized to view this private conversation thread.",
+            )
+
     replies = db.query(CommunicationMessage).filter(
         CommunicationMessage.parent_id == thread_id
     ).order_by(CommunicationMessage.created_at.asc()).all()
@@ -143,6 +171,7 @@ def post_course_announcement(
     course = db.query(Course).filter(Course.id == req.course_id).first()
     if not course:
         raise HTTPException(status_code=404, detail="Course not found")
+    assert_faculty_teaches_course(current_user, course)
 
     msg = CommunicationMessage(
         sender_id=current_user.id,

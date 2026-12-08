@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
-import { ScheduleItem } from '../types';
+import { Course, ScheduleItem } from '../types';
 import { api } from '../services/api';
+import { YearBatchFilterBar } from '../components/YearBatchFilterBar';
 import {
   Clock,
   Calendar,
@@ -26,6 +27,10 @@ export const DailySchedulePage: React.FC<Props> = ({ onNavigate }) => {
   const { user, role } = useAuth();
   const [selectedDay, setSelectedDay] = useState<string>('Monday');
   const [scheduleItems, setScheduleItems] = useState<ScheduleItem[]>([]);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [selectedYear, setSelectedYear] = useState<number | null>(null);
+  const [selectedBatch, setSelectedBatch] = useState<string>('');
+  const [selectedCourseId, setSelectedCourseId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
 
@@ -37,21 +42,28 @@ export const DailySchedulePage: React.FC<Props> = ({ onNavigate }) => {
   const [formName, setFormName] = useState('');
   const [formVenue, setFormVenue] = useState('LH-204');
   const [formType, setFormType] = useState<'LECTURE' | 'LAB' | 'OFFICE_HOURS' | 'TUTORIAL'>('LECTURE');
-  const [formBatch, setFormBatch] = useState('B.Tech CSE - 6A');
+  const [formBatch, setFormBatch] = useState('Y2-B01 to Y2-B05');
   const [submitting, setSubmitting] = useState(false);
 
-  // Automatically detect current day on mount
+  // Automatically detect current day on mount & load courses for subject selector
   useEffect(() => {
     const todayIndex = new Date().getDay(); // 0 is Sun, 1 is Mon...
     if (todayIndex >= 1 && todayIndex <= 5) {
       setSelectedDay(DAYS[todayIndex - 1]);
     }
+    api.getAttendanceCourses().then(setCourses).catch(() => {});
   }, []);
+
+  const selectedCourseObj = courses.find((c) => c.id === selectedCourseId) || null;
 
   const loadSchedule = async () => {
     setLoading(true);
     try {
-      const data = await api.getMySchedule(selectedDay);
+      const data = await api.getMySchedule(selectedDay, {
+        year: role !== 'student' ? selectedYear : null,
+        batch: role !== 'student' ? selectedBatch || undefined : undefined,
+        course_code: selectedCourseObj?.code || undefined,
+      });
       setScheduleItems(data);
     } catch (err) {
       console.error('Failed to load schedule:', err);
@@ -62,7 +74,7 @@ export const DailySchedulePage: React.FC<Props> = ({ onNavigate }) => {
 
   useEffect(() => {
     loadSchedule();
-  }, [selectedDay]);
+  }, [selectedDay, selectedYear, selectedBatch, selectedCourseId]);
 
   const handleAddSchedule = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,22 +146,43 @@ export const DailySchedulePage: React.FC<Props> = ({ onNavigate }) => {
 
         {/* Day Selector Tabs */}
         <div className="flex items-center overflow-x-auto bg-slate-100 border-b border-slate-300 px-3 pt-2 gap-1.5">
-          {DAYS.map((day) => {
+          {['All', ...DAYS].map((day) => {
             const isSelected = selectedDay === day;
             return (
               <button
                 key={day}
                 onClick={() => setSelectedDay(day)}
-                className={`px-4 py-2 text-xs font-bold rounded-t transition border-t-2 ${
+                className={`px-4 py-2 text-xs font-bold rounded-t transition border-t-2 whitespace-nowrap ${
                   isSelected
                     ? 'bg-white text-[#1B2A4A] border-[#C59B27] shadow-xs'
                     : 'text-slate-600 hover:text-slate-900 border-transparent hover:bg-slate-200/60'
                 }`}
               >
-                {day}
+                {day === 'All' ? 'Full Week' : day}
               </button>
             );
           })}
+        </div>
+
+        {/* Year, Batch & Subject Filter Bar */}
+        <div className="p-3.5 bg-white">
+          <YearBatchFilterBar
+            selectedYear={selectedYear}
+            onYearChange={(yr) => {
+              setSelectedYear(yr);
+              setSelectedCourseId(null);
+            }}
+            selectedBatch={selectedBatch}
+            onBatchChange={setSelectedBatch}
+            courses={courses}
+            selectedCourseId={selectedCourseId}
+            onCourseChange={setSelectedCourseId}
+            showYearSelector={role !== 'student'}
+            showBatchSelector={role !== 'student'}
+            resultCount={scheduleItems.length}
+            resultLabel="Sessions"
+            compact
+          />
         </div>
       </div>
 

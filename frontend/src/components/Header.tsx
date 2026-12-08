@@ -4,7 +4,6 @@ import {
   Building2, 
   Calendar, 
   Clock, 
-  UserCheck, 
   LogOut, 
   Bell, 
   ShieldCheck, 
@@ -12,7 +11,6 @@ import {
   BookOpen,
   ChevronDown
 } from 'lucide-react';
-import { QuickLoginModal } from './QuickLoginModal';
 import { NotificationCenterModal } from './NotificationCenterModal';
 import { api } from '../services/api';
 
@@ -20,7 +18,6 @@ export const Header: React.FC<{ onOpenNotices?: () => void; onNavigateTab?: (tab
   const { user, role, logout } = useAuth();
   const [timeStr, setTimeStr] = useState<string>('');
   const [dateStr, setDateStr] = useState<string>('');
-  const [showSwitchModal, setShowSwitchModal] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showNotificationCenter, setShowNotificationCenter] = useState(false);
   const [unreadNotifCount, setUnreadNotifCount] = useState<number>(0);
@@ -50,6 +47,14 @@ export const Header: React.FC<{ onOpenNotices?: () => void; onNavigateTab?: (tab
     const interval = setInterval(updateTime, 1000);
     return () => clearInterval(interval);
   }, []);
+
+  // Sync current ERP user session and active tab to Campus Guard extension via postMessage
+  useEffect(() => {
+    if (user) {
+      localStorage.setItem('erp_user', JSON.stringify(user));
+      window.postMessage({ type: 'CAMPUS_GUARD_USER_SYNC', user }, '*');
+    }
+  }, [user]);
 
   const getRoleBadge = () => {
     switch (role) {
@@ -84,14 +89,14 @@ export const Header: React.FC<{ onOpenNotices?: () => void; onNavigateTab?: (tab
           <div className="flex items-center gap-3">
             {/* Seal / Emblem */}
             <div className="w-9 h-9 rounded bg-[#C59B27] flex items-center justify-center text-[#1B2A4A] shadow font-serif font-extrabold text-lg border border-amber-200">
-              GIT
+              BU
             </div>
             <div>
               <div className="text-[10px] tracking-widest uppercase font-semibold text-amber-300/90 font-serif-erp">
-                GOVERNMENT INSTITUTE OF TECHNOLOGY & SCIENCE
+                BENNETT UNIVERSITY
               </div>
               <h1 className="text-sm md:text-base font-bold tracking-tight text-white flex items-center gap-2">
-                Academic ERP & Faculty Connect Portal
+                Bennett Academic ERP & Faculty Connect Portal
                 <span className="hidden sm:inline-block text-[10px] px-1.5 py-0.2 bg-white/15 text-white/90 rounded font-normal font-sans">
                   v2.4
                 </span>
@@ -118,18 +123,6 @@ export const Header: React.FC<{ onOpenNotices?: () => void; onNavigateTab?: (tab
                 <span>{timeStr}</span>
               </div>
             </div>
-
-            {/* Quick Role Switcher Button */}
-            <button
-              onClick={() => setShowSwitchModal(true)}
-              data-testid="header-switch-persona-btn"
-              aria-label="Switch between Student, Faculty, and Admin personas"
-              className="flex items-center gap-1.5 bg-[#C59B27] hover:bg-[#D4A936] text-[#0E1726] font-semibold text-xs px-2.5 py-1 rounded shadow transition"
-              title="Test portal as another Student, Faculty, or Dean"
-            >
-              <UserCheck className="w-3.5 h-3.5" />
-              <span>Switch Persona</span>
-            </button>
 
             {/* Notifications Bell */}
             <button
@@ -204,13 +197,6 @@ export const Header: React.FC<{ onOpenNotices?: () => void; onNavigateTab?: (tab
                       <span>🤖 AI Agent Spec (/llms.txt)</span>
                     </a>
                     <button
-                      onClick={() => setShowSwitchModal(true)}
-                      className="w-full text-left px-3 py-2 hover:bg-slate-50 flex items-center gap-2 text-slate-700"
-                    >
-                      <UserCheck className="w-3.5 h-3.5 text-blue-600" />
-                      <span>Switch Persona</span>
-                    </button>
-                    <button
                       onClick={logout}
                       data-testid="header-logout-btn"
                       aria-label="Sign out from portal"
@@ -239,12 +225,6 @@ export const Header: React.FC<{ onOpenNotices?: () => void; onNavigateTab?: (tab
           </div>
         </div>
       </header>
-
-      {/* Quick Role Switch Modal */}
-      <QuickLoginModal
-        isOpen={showSwitchModal}
-        onClose={() => setShowSwitchModal(false)}
-      />
 
       {/* Central Notification Center Modal */}
       <NotificationCenterModal

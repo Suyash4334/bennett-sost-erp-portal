@@ -23,6 +23,8 @@ class User(Base):
     avatar_url = Column(String(255), nullable=True)
     cgpa_or_experience = Column(String(50), nullable=True) # "8.92 CGPA" or "15+ Years Exp"
     semester = Column(Integer, nullable=True) # For students (1-8)
+    academic_year = Column(Integer, nullable=True, index=True) # For students (1-4)
+    batch = Column(String(20), nullable=True, index=True) # e.g. "Y1-B01" .. "Y4-B10"
     status = Column(String(20), default="ACTIVE") # "ACTIVE", "ON_LEAVE", "INACTIVE"
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
     # A1: relational links. The string `department` above stays for now (legacy readers).
@@ -91,7 +93,14 @@ class Notice(Base):
     content = Column(Text, nullable=False)
     posted_by = Column(String(100), default="Dean Office / ERP Admin")
     is_pinned = Column(Boolean, default=False)
+    target_role = Column(String(20), default="ALL") # "ALL", "FACULTY", "STUDENT"
+    department = Column(String(100), default="All Departments")
+    target_year = Column(Integer, nullable=True) # Optional: 1, 2, 3, 4
+    target_batch = Column(String(50), nullable=True) # Optional: e.g. "Y1-B01" or "All Batches"
+    author_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+
+    author = relationship("User", foreign_keys=[author_id])
 
 
 class Course(Base):
@@ -102,6 +111,7 @@ class Course(Base):
     name = Column(String(150), nullable=False) # e.g. "Advanced Operating Systems"
     department = Column(String(100), nullable=False)
     semester = Column(Integer, nullable=False) # 6
+    academic_year = Column(Integer, nullable=True, index=True) # 1..4
     credits = Column(Integer, default=4)
     faculty_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     section = Column(String(20), default="Sec-A")
@@ -171,15 +181,30 @@ class Assignment(Base):
     __tablename__ = "assignments"
 
     id = Column(Integer, primary_key=True, index=True)
-    course_id = Column(Integer, ForeignKey("courses.id"), nullable=False)
-    faculty_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    course_id = Column(Integer, ForeignKey("courses.id"), nullable=False, index=True)
+    faculty_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     title = Column(String(200), nullable=False)
     description = Column(Text, nullable=False)
+    instructions = Column(Text, nullable=True)
     due_date = Column(String(30), nullable=False) # YYYY-MM-DD HH:MM
     total_marks = Column(Integer, default=50)
-    submission_format = Column(String(100), default="PDF / Zip / GitHub Link")
+    submission_format = Column(String(100), default="PDF Document (.pdf)")
     attachment_hint = Column(String(255), nullable=True)
+    reference_file_name = Column(String(255), nullable=True)
+    reference_storage_key = Column(String(255), nullable=True)
+    reference_file_size = Column(Integer, nullable=True)
+    reference_mime_type = Column(String(100), nullable=True)
+    allow_resubmission = Column(Boolean, default=True, nullable=False)
+    max_file_size_mb = Column(Integer, default=10, nullable=False)
+    academic_year = Column(String(30), default="3rd Year", nullable=True) # "1st Year", "2nd Year", "3rd Year", "4th Year"
+    target_section = Column(String(50), default="Sec-A", nullable=True) # "Sec-A", "Sec-B", "Sec-C", "All Sections"
+    target_batch = Column(String(50), default="All Batches", nullable=True) # "All Batches" or "Y1-B01".."Y4-B10"
+    student_group = Column(String(80), default="All Students", nullable=True) # "All Students", "Lab Batch G1", "Lab Batch G2", "Honors / Project Group"
+    allowed_formats = Column(String(255), default="PDF", nullable=True) # Comma-separated formats e.g. "PDF,DOC,DOCX,ZIP,PPT,PPTX,IMAGES,CODE" or "ANY"
+    allow_multiple_files = Column(Boolean, default=False, nullable=False)
+    max_files = Column(Integer, default=1, nullable=False)
     created_at = Column(DateTime, default=datetime.datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow)
 
     course = relationship("Course", back_populates="assignments")
     faculty = relationship("User", foreign_keys=[faculty_id])
@@ -190,19 +215,34 @@ class Submission(Base):
     __tablename__ = "submissions"
 
     id = Column(Integer, primary_key=True, index=True)
-    assignment_id = Column(Integer, ForeignKey("assignments.id"), nullable=False)
-    student_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    assignment_id = Column(Integer, ForeignKey("assignments.id"), nullable=False, index=True)
+    student_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     submission_text = Column(Text, nullable=True)
     attachment_name = Column(String(255), nullable=True)
     attachment_url = Column(String(255), nullable=True)
-    status = Column(String(20), default="SUBMITTED") # "SUBMITTED", "GRADED", "LATE"
+    file_storage_key = Column(String(255), nullable=True)
+    original_filename = Column(String(255), nullable=True)
+    file_size = Column(Integer, nullable=True)
+    mime_type = Column(String(100), nullable=True)
+    file_sha256 = Column(String(64), nullable=True)
+    version = Column(Integer, default=1, nullable=False)
+    is_late = Column(Boolean, default=False, nullable=False)
+    submission_history = Column(JSON, nullable=True)
+    submitted_files = Column(JSON, nullable=True) # List of [{"index": 0, "original_filename": ..., "storage_key": ..., "file_size": ..., "mime_type": ..., "sha256": ...}]
+    status = Column(String(30), default="SUBMITTED") # "PENDING", "SUBMITTED", "LATE", "UNDER_REVIEW", "GRADED", "EVALUATED", "RESUBMISSION_REQUIRED"
     marks_awarded = Column(Integer, nullable=True)
     faculty_feedback = Column(Text, nullable=True)
+    evaluated_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     submitted_at = Column(DateTime, default=datetime.datetime.utcnow)
     graded_at = Column(DateTime, nullable=True)
 
     assignment = relationship("Assignment", back_populates="submissions")
     student = relationship("User", foreign_keys=[student_id])
+    evaluator = relationship("User", foreign_keys=[evaluated_by])
+
+    __table_args__ = (
+        UniqueConstraint("assignment_id", "student_id", name="uq_submission_assignment_student"),
+    )
 
 
 class CommunicationMessage(Base):
@@ -474,3 +514,43 @@ class FacultyPreference(Base):
     preferred_slots = Column(JSON, nullable=True)
 
     faculty = relationship("User", foreign_keys=[faculty_id])
+
+
+# ======================= A2: IMPORT STAGING + AUDIT LOG =======================
+
+class ImportBatch(Base):
+    """A staged bulk upload. Nothing reaches the real tables until the admin confirms."""
+    __tablename__ = "import_batches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    kind = Column(String(30), nullable=False)  # faculty | students | courses | rooms
+    filename = Column(String(255), nullable=False)
+    status = Column(String(20), nullable=False, default="STAGED")  # STAGED | COMMITTED | CANCELLED
+    total_rows = Column(Integer, nullable=False, default=0)
+    valid_rows = Column(Integer, nullable=False, default=0)
+    error_count = Column(Integer, nullable=False, default=0)
+    # [{"row": 2, "data": {...}, "errors": [{"column": "email", "message": "..."}]}]
+    rows = Column(JSON, nullable=False, default=list)
+    created_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False)
+    committed_at = Column(DateTime, nullable=True)
+    committed_rows = Column(Integer, nullable=True)
+
+    creator = relationship("User", foreign_keys=[created_by])
+
+
+class AuditLog(Base):
+    """Who did what, when. Written in the same transaction as the change itself."""
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    actor_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
+    actor_name = Column(String(100), nullable=False)
+    action = Column(String(50), nullable=False, index=True)  # e.g. FACULTY_CREATED
+    entity_type = Column(String(50), nullable=False)
+    entity_id = Column(Integer, nullable=True)
+    summary = Column(String(500), nullable=False)
+    details = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=datetime.datetime.utcnow, nullable=False, index=True)
+
+    actor = relationship("User", foreign_keys=[actor_id])
