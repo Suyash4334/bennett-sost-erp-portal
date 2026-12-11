@@ -87,6 +87,7 @@ export const Sidebar: React.FC<Props> = ({ currentTab, onSelectTab, pendingCount
             section: 'ADMINISTRATIVE ERP CONTROL',
             items: [
               { id: 'dashboard', label: 'Ecosystem & Analytics', icon: LayoutDashboard },
+              { id: 'campus-guard', label: 'Campus Guard SOC', icon: ShieldCheck, badge: 'SOC' },
               { id: 'calendar', label: 'University Calendar', icon: CalendarDays },
               { id: 'gradebook', label: 'Campus Gradebook Audit', icon: Award },
               { id: 'attendance', label: 'Student Attendance Audit', icon: ClipboardCheck },

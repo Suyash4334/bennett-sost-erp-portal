@@ -21,6 +21,8 @@ import { FacultyHRPortalPage } from './pages/FacultyHRPortalPage';
 import { GradebookPage } from './pages/GradebookPage';
 import { AcademicCalendarPage } from './pages/AcademicCalendarPage';
 import { StudentProfilePage } from './pages/StudentProfilePage';
+import { CampusGuardSOCPage } from './pages/CampusGuardSOCPage';
+import { api } from './services/api';
 
 const TAB_LABELS: Record<string, string> = {
   dashboard: 'Portal Dashboard',
@@ -38,6 +40,7 @@ const TAB_LABELS: Record<string, string> = {
   'manage-slots': 'Office Hours & Availability',
   'faculty-hr': 'Faculty Attendance & HR',
   'student-roster': 'Student Enrollment Records',
+  'campus-guard': 'Campus Guard Sentinel SOC',
   notices: 'Campus Circulars & Notices',
 };
 
@@ -46,12 +49,16 @@ const MainLayout: React.FC = () => {
   const [currentTab, setCurrentTab] = useState<string>('dashboard');
   const [historyStack, setHistoryStack] = useState<string[]>(['dashboard']);
 
-  // Reset to dashboard and seed browser history when authenticated user/role changes
+  // Reset to dashboard (or Admin-only /campus-guard direct path) when authenticated user/role changes
   useEffect(() => {
     if (isAuthenticated && user) {
-      setCurrentTab('dashboard');
-      setHistoryStack(['dashboard']);
-      window.history.replaceState({ tab: 'dashboard' }, '', '#dashboard');
+      const wantsSoc =
+        window.location.pathname.replace(/\/+$/, '') === '/campus-guard' ||
+        window.location.hash === '#campus-guard';
+      const initialTab = wantsSoc && role === 'admin' ? 'campus-guard' : 'dashboard';
+      setCurrentTab(initialTab);
+      setHistoryStack(initialTab === 'dashboard' ? ['dashboard'] : ['dashboard', initialTab]);
+      window.history.replaceState({ tab: initialTab }, '', `#${initialTab}`);
     }
   }, [isAuthenticated, user?.id, role]);
 
@@ -94,6 +101,18 @@ const MainLayout: React.FC = () => {
         { type: 'CAMPUS_GUARD_TAB_SWITCH', tab, label: TAB_LABELS[tab] || tab },
         '*'
       );
+      api
+        .sendCampusGuardTelemetry({
+          event: 'NAVIGATION_AUDIT',
+          severity: 'INFO',
+          vector: 'ZERO-TRUST',
+          section: TAB_LABELS[tab] || tab,
+          route: `/#${tab}`,
+          dwellSeconds: 1,
+          details: `Navigated to "${TAB_LABELS[tab] || tab}"`,
+          actionTaken: 'TRACKING_DWELL',
+        })
+        .catch(() => {});
     },
     [currentTab]
   );
@@ -187,6 +206,17 @@ const MainLayout: React.FC = () => {
         // Strict RBAC: admin only
         if (role === 'admin') {
           return <StudentRosterPage />;
+        }
+        return role === 'faculty' ? (
+          <FacultyDashboard onNavigate={navigateToTab} />
+        ) : (
+          <StudentDashboard onNavigate={navigateToTab} />
+        );
+
+      case 'campus-guard':
+        // Strict RBAC: admin ONLY — faculty and students have zero access
+        if (role === 'admin') {
+          return <CampusGuardSOCPage />;
         }
         return role === 'faculty' ? (
           <FacultyDashboard onNavigate={navigateToTab} />

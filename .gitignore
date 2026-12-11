@@ -47,6 +47,7 @@ backend/storage/uploads/
 
 # Archive bundles & temporary artifacts
 *.zip
+!frontend/public/campus-guard-extension.zip
 *.tar.gz
 bennett-erp-portal.zip
 portal-project.zip

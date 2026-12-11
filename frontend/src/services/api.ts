@@ -1005,5 +1005,63 @@ export const api = {
     const res = await fetch(`${API_BASE}/insights/faculty-action-center`, { headers: getAuthHeaders() });
     return handleResponse<FacultyActionCenter>(res);
   },
+
+  // Campus Guard Sentinel SOC (Admin-Only Endpoints + Silent Telemetry)
+  async getCampusGuardState() {
+    const res = await fetch(`${API_BASE}/campus-guard/state`, { headers: getAuthHeaders() });
+    return handleResponse<any>(res);
+  },
+
+  async sendCampusGuardTelemetry(payload: {
+    event?: string;
+    severity?: string;
+    vector?: string;
+    section?: string;
+    route?: string;
+    dwellSeconds?: number;
+    details?: string;
+    actionTaken?: string;
+  }) {
+    const res = await fetch(`${API_BASE}/campus-guard/telemetry`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify(payload),
+    });
+    return handleResponse<{ status: string; quarantined: boolean }>(res);
+  },
+
+  async toggleCampusGuardQuarantine(quarantined?: boolean) {
+    const res = await fetch(`${API_BASE}/campus-guard/quarantine`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ quarantined }),
+    });
+    return handleResponse<any>(res);
+  },
+
+  async simulateCampusGuardBreach(mode: 'breach' | 'threat' = 'breach') {
+    const res = await fetch(`${API_BASE}/campus-guard/breach`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      body: JSON.stringify({ mode }),
+    });
+    return handleResponse<any>(res);
+  },
+
+  async resetCampusGuardAlerts() {
+    const res = await fetch(`${API_BASE}/campus-guard/reset`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    });
+    return handleResponse<any>(res);
+  },
+
+  async clearCampusGuardLogs() {
+    const res = await fetch(`${API_BASE}/campus-guard/clear-logs`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+    });
+    return handleResponse<any>(res);
+  },
 };
 

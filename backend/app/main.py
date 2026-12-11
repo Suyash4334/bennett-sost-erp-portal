@@ -83,7 +83,7 @@ try:
         auth, appointments, slots, users, schedule, attendance,
         submissions, communication, faculty_hr, gradebook, notifications,
         calendar, admin_management, insights, agent_meta,
-        admin_people, admin_academics, admin_imports,
+        admin_people, admin_academics, admin_imports, campus_guard,
     )
 
     SNAPSHOT_LOADED = _SNAP
@@ -118,6 +118,7 @@ try:
     app.include_router(admin_people.router)
     app.include_router(admin_academics.router)
     app.include_router(admin_imports.router)
+    app.include_router(campus_guard.router)
 except Exception as e:
     _STARTUP_ERROR = f"{type(e).__name__}: {e}"
     _STARTUP_TRACEBACK = traceback.format_exc()

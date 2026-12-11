@@ -498,6 +498,36 @@ export const AdminDashboard: React.FC<{ onNavigate: (tab: string) => void }> = (
         </div>
       )}
 
+      {/* Admin-Exclusive Campus Guard Sentinel SOC Launch Banner */}
+      <div className="bg-gradient-to-r from-[#060B17] via-[#0F172A] to-[#1B2A4A] border border-cyan-500/40 rounded-lg px-4 py-3 text-white shadow-md flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-400/50 flex items-center justify-center shrink-0">
+            <ShieldCheck className="w-5 h-5 text-emerald-400" />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-black tracking-wide uppercase text-white">
+                Campus Guard — Sentinel SOC &amp; Extension Hub
+              </span>
+              <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-400/40">
+                ADMIN ONLY
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-300 mt-0.5">
+              Zero-Trust JWT Inspector, OWASP/MITRE SIEM Audit Trail, Remote Quarantine Kill-Switch &amp; Chrome Extension Download (Hidden from Faculty &amp; Students).
+            </p>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('campus-guard')}
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-xs transition shadow"
+        >
+          <span>Open Campus Guard SOC</span>
+          <ArrowRight className="w-3.5 h-3.5" />
+        </button>
+      </div>
+
       {/* Main Control Switch Tabs */}
       <div className="border-b border-slate-300 flex items-center justify-between overflow-x-auto bg-white px-2 rounded-t shadow-2xs">
         <div className="flex space-x-1 sm:space-x-2">
