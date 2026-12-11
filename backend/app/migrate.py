@@ -5,10 +5,8 @@
 * Alembic-managed DB   -> run any pending migrations.
 """
 import os
-from typing import Optional
+from typing import Any, Optional
 
-from alembic import command
-from alembic.config import Config
 from sqlalchemy import inspect, text
 from sqlalchemy.engine import Connection
 
@@ -64,7 +62,9 @@ def _ensure_dynamic_assignment_columns(connection: Connection) -> None:
             connection.execute(text("ALTER TABLE submissions ADD COLUMN submitted_files JSON"))
 
 
-def _alembic_config(connection: Optional[Connection] = None) -> Config:
+def _alembic_config(connection: Optional[Connection] = None) -> Any:
+    from alembic.config import Config
+
     cfg = Config(os.path.join(BACKEND_DIR, "alembic.ini"))
     cfg.set_main_option("script_location", os.path.join(BACKEND_DIR, "alembic"))
     if connection is not None:
@@ -74,6 +74,8 @@ def _alembic_config(connection: Optional[Connection] = None) -> Config:
 
 def migrate_connection(connection: Connection) -> None:
     """Apply the strategy above on an open connection (also used by tests)."""
+    from alembic import command
+
     tables = set(inspect(connection).get_table_names())
     cfg = _alembic_config(connection)
     if "alembic_version" in tables:

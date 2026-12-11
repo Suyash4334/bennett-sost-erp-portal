@@ -3,7 +3,10 @@
 Values are read from real environment variables first; a local `backend/.env`
 file (see `.env.example`) is loaded for development convenience.
 """
+import gzip
 import os
+import shutil
+import tempfile
 
 from dotenv import load_dotenv
 
@@ -11,6 +14,24 @@ _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 load_dotenv(os.path.join(_BACKEND_DIR, ".env"))
 
 BACKEND_DIR = _BACKEND_DIR
+
+# Vercel Serverless Runtime: unpack pre-seeded SQLite snapshot into writable temp dir (/tmp on Linux)
+if os.environ.get("VERCEL"):
+    _tmp_root = tempfile.gettempdir()
+    _tmp_db = os.path.join(_tmp_root, "erp_portal.db")
+    _tmp_uploads = os.path.join(_tmp_root, "erp_uploads")
+    os.makedirs(_tmp_uploads, exist_ok=True)
+    os.environ.setdefault("ERP_DATABASE_URL", f"sqlite:///{_tmp_db}")
+    os.environ.setdefault("ERP_UPLOAD_DIR", _tmp_uploads)
+    os.environ.setdefault("ERP_DEMO_MODE", "false")
+    if not os.path.exists(_tmp_db):
+        _snap_gz = os.path.join(_BACKEND_DIR, "seed_snapshot.db.gz")
+        if os.path.exists(_snap_gz):
+            with gzip.open(_snap_gz, "rb") as _src, open(_tmp_db, "wb") as _dst:
+                shutil.copyfileobj(_src, _dst)
+            os.environ["ERP_SKIP_STARTUP_MIGRATE"] = "1"
+    else:
+        os.environ["ERP_SKIP_STARTUP_MIGRATE"] = "1"
 
 
 def env_flag(name: str, default: bool = False) -> bool:
