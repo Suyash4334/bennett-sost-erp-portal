@@ -11,6 +11,8 @@ Security guarantees:
    - Generates random UUID-based storage keys under `ERP_UPLOAD_DIR`.
    - Enforces `realpath` containment checks before reading or writing any file.
 """
+from __future__ import annotations
+
 import hashlib
 import os
 import re
@@ -21,6 +23,15 @@ from typing import Iterable, Optional
 from fastapi import HTTPException, UploadFile, status
 
 from .config import max_upload_bytes, max_upload_mb, upload_dir
+
+
+@dataclass
+class StoredPDFMetadata:
+    storage_key: str
+    original_filename: str
+    file_size: int
+    mime_type: str
+    sha256: str
 
 ALLOWED_PDF_MIME_TYPES = {
     "application/pdf",
@@ -234,15 +245,6 @@ async def validate_and_store_flexible_upload(
         allowed_formats=allowed_formats,
         max_mb=max_mb,
     )
-
-
-@dataclass
-class StoredPDFMetadata:
-    storage_key: str
-    original_filename: str
-    file_size: int
-    mime_type: str
-    sha256: str
 
 
 def sanitize_display_filename(filename: Optional[str], fallback: str = "submission.pdf") -> str:

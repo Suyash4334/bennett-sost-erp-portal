@@ -142,8 +142,6 @@ def health_check():
         "timestamp": _dt.datetime.utcnow().isoformat() + "Z",
         "snapshot_loaded": SNAPSHOT_LOADED,
         "users": user_count,
-        "startup_error": _STARTUP_ERROR,
-        "startup_traceback": _STARTUP_TRACEBACK,
     }
 
 # Serve frontend build if dist exists
