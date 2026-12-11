@@ -1,0 +1,13 @@
+.git
+.gitignore
+**/node_modules
+**/__pycache__
+**/.pytest_cache
+backend/venv
+backend/.env
+backend/erp_portal.db
+backend/storage/uploads
+frontend/dist
+*.zip
+*.log
+*.pyc
