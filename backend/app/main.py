@@ -1,13 +1,19 @@
 import os
+import sys
+
+_BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _BACKEND_ROOT not in sys.path:
+    sys.path.insert(0, _BACKEND_ROOT)
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from .config import SNAPSHOT_LOADED
-from .database import SessionLocal
-from .models import User
-from .migrate import prepare_database
-from .seed import seed_database
-from .seed_academic import seed_academic_structure
-from .routers import (
+from app.config import SNAPSHOT_LOADED
+from app.database import SessionLocal
+from app.models import User
+from app.migrate import prepare_database
+from app.seed import seed_database
+from app.seed_academic import seed_academic_structure
+from app.routers import (
     auth, appointments, slots, users, schedule, attendance,
     submissions, communication, faculty_hr, gradebook, notifications,
     calendar, admin_management, insights, agent_meta,
