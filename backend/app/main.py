@@ -1,5 +1,6 @@
 import os
 import sys
+import traceback
 
 _BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _BACKEND_ROOT not in sys.path:
@@ -7,29 +8,8 @@ if _BACKEND_ROOT not in sys.path:
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.config import SNAPSHOT_LOADED
-from app.database import SessionLocal
-from app.models import User
-from app.migrate import prepare_database
-from app.seed import seed_database
-from app.seed_academic import seed_academic_structure
-from app.routers import (
-    auth, appointments, slots, users, schedule, attendance,
-    submissions, communication, faculty_hr, gradebook, notifications,
-    calendar, admin_management, insights, agent_meta,
-    admin_people, admin_academics, admin_imports,
-)
-
-# Initialize database schema & seed (skipped on serverless cold starts using pre-seeded snapshot)
-_STARTUP_ERROR = None
-if os.environ.get("ERP_SKIP_STARTUP_MIGRATE") != "1":
-    try:
-        prepare_database()  # create/stamp/upgrade the schema with Alembic (or create_all on Vercel)
-        seed_database()
-        seed_academic_structure()
-    except Exception as e:
-        _STARTUP_ERROR = f"{type(e).__name__}: {e}"
-        print(f"Database startup notice: {_STARTUP_ERROR}")
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 app = FastAPI(
     title="Bennett University ERP Portal - Academic Operating System API",
@@ -86,51 +66,84 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type", "Accept"],
 )
 
-# Register AI Agent Meta Router (Must precede generic frontend handlers)
-app.include_router(agent_meta.router)
+SNAPSHOT_LOADED = False
+SessionLocal = None
+User = None
+_STARTUP_ERROR = None
+_STARTUP_TRACEBACK = None
 
-# Register Core Routers
-app.include_router(auth.router)
-app.include_router(appointments.router)
-app.include_router(slots.router)
-app.include_router(users.router)
-app.include_router(schedule.router)
-app.include_router(attendance.router)
-app.include_router(submissions.router)
-app.include_router(submissions.assignments_router)
-app.include_router(communication.router)
-app.include_router(faculty_hr.router)
-app.include_router(gradebook.router)
-app.include_router(notifications.router)
-app.include_router(calendar.router)
-app.include_router(admin_management.router)
-app.include_router(insights.router)
-app.include_router(admin_people.router)
-app.include_router(admin_academics.router)
-app.include_router(admin_imports.router)
+try:
+    from app.config import SNAPSHOT_LOADED as _SNAP
+    from app.database import SessionLocal as _SL
+    from app.models import User as _User
+    from app.migrate import prepare_database
+    from app.seed import seed_database
+    from app.seed_academic import seed_academic_structure
+    from app.routers import (
+        auth, appointments, slots, users, schedule, attendance,
+        submissions, communication, faculty_hr, gradebook, notifications,
+        calendar, admin_management, insights, agent_meta,
+        admin_people, admin_academics, admin_imports,
+    )
 
-from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+    SNAPSHOT_LOADED = _SNAP
+    SessionLocal = _SL
+    User = _User
+
+    # Initialize database schema & seed (skipped on serverless cold starts using pre-seeded snapshot)
+    if os.environ.get("ERP_SKIP_STARTUP_MIGRATE") != "1":
+        prepare_database()  # create/stamp/upgrade the schema with Alembic (or create_all on Vercel)
+        seed_database()
+        seed_academic_structure()
+
+    # Register AI Agent Meta Router (Must precede generic frontend handlers)
+    app.include_router(agent_meta.router)
+
+    # Register Core Routers
+    app.include_router(auth.router)
+    app.include_router(appointments.router)
+    app.include_router(slots.router)
+    app.include_router(users.router)
+    app.include_router(schedule.router)
+    app.include_router(attendance.router)
+    app.include_router(submissions.router)
+    app.include_router(submissions.assignments_router)
+    app.include_router(communication.router)
+    app.include_router(faculty_hr.router)
+    app.include_router(gradebook.router)
+    app.include_router(notifications.router)
+    app.include_router(calendar.router)
+    app.include_router(admin_management.router)
+    app.include_router(insights.router)
+    app.include_router(admin_people.router)
+    app.include_router(admin_academics.router)
+    app.include_router(admin_imports.router)
+except Exception as e:
+    _STARTUP_ERROR = f"{type(e).__name__}: {e}"
+    _STARTUP_TRACEBACK = traceback.format_exc()
+    print(f"Database/Router startup error: {_STARTUP_ERROR}\n{_STARTUP_TRACEBACK}")
 
 @app.get("/api/health")
 def health_check():
     # B-12 FIX: Return real current timestamp instead of hardcoded stale value.
     import datetime as _dt
     user_count = None
-    try:
-        db = SessionLocal()
+    if SessionLocal is not None and User is not None:
         try:
-            user_count = db.query(User).count()
-        finally:
-            db.close()
-    except Exception as e:
-        user_count = f"err:{e}"
+            db = SessionLocal()
+            try:
+                user_count = db.query(User).count()
+            finally:
+                db.close()
+        except Exception as e:
+            user_count = f"err:{e}"
     return {
         "status": "healthy" if _STARTUP_ERROR is None else "degraded",
         "timestamp": _dt.datetime.utcnow().isoformat() + "Z",
         "snapshot_loaded": SNAPSHOT_LOADED,
         "users": user_count,
         "startup_error": _STARTUP_ERROR,
+        "startup_traceback": _STARTUP_TRACEBACK,
     }
 
 # Serve frontend build if dist exists
