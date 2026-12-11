@@ -1,0 +1,10 @@
+.git
+backend/venv
+backend/erp_portal.db
+backend/storage
+backend/tests
+backend/.pytest_cache
+**/__pycache__
+**/node_modules
+*.zip
+*.log

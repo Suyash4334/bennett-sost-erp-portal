@@ -1,12 +1,12 @@
 """Parse -> validate -> stage -> commit for bulk imports."""
+import csv
 import io
 import re
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
-import pandas as pd
 from email_validator import EmailNotValidError, validate_email
 from fastapi import HTTPException
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
@@ -48,9 +48,22 @@ def parse_file(spec: ImportSpec, filename: str, content: bytes) -> List[Tuple[in
     name = filename.lower()
     try:
         if name.endswith(".csv"):
-            df = pd.read_csv(io.BytesIO(content), dtype=str, keep_default_na=False, encoding="utf-8-sig")
+            text = content.decode("utf-8-sig")
+            reader = csv.reader(io.StringIO(text))
+            raw_rows = list(reader)
+            if not raw_rows:
+                raise HTTPException(status_code=400, detail="The file has no data rows.")
+            headers = [str(c or "").strip().lower() for c in raw_rows[0]]
+            data_rows = raw_rows[1:]
         elif name.endswith(".xlsx"):
-            df = pd.read_excel(io.BytesIO(content), dtype=str, keep_default_na=False, engine="openpyxl")
+            wb = load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+            ws = wb.active
+            raw_rows = [list(r) for r in ws.iter_rows(values_only=True)]
+            wb.close()
+            if not raw_rows:
+                raise HTTPException(status_code=400, detail="The file has no data rows.")
+            headers = [str(c if c is not None else "").strip().lower() for c in raw_rows[0]]
+            data_rows = raw_rows[1:]
         else:
             raise HTTPException(status_code=400, detail="Only .csv and .xlsx files are supported.")
     except HTTPException:
@@ -58,13 +71,17 @@ def parse_file(spec: ImportSpec, filename: str, content: bytes) -> List[Tuple[in
     except Exception:
         raise HTTPException(status_code=400, detail="The file could not be read. Is it a valid CSV/XLSX?")
 
-    df.columns = [str(c).strip().lower() for c in df.columns]
-    missing = [c for c in spec.required_names if c not in df.columns]
+    missing = [c for c in spec.required_names if c not in headers]
     if missing:
         raise HTTPException(status_code=400, detail=f"Missing required columns: {', '.join(missing)}. "
                                                     f"Download the template to see the expected layout.")
     rows: List[Tuple[int, Dict[str, str]]] = []
-    for i, rec in enumerate(df.to_dict(orient="records")):
+    for i, raw in enumerate(data_rows):
+        rec = {
+            headers[idx]: ("" if idx >= len(raw) or raw[idx] is None else str(raw[idx]))
+            for idx in range(len(headers))
+            if headers[idx]
+        }
         cleaned = {c: str(rec.get(c, "")).strip() for c in spec.names}
         if any(cleaned.values()):  # skip fully blank lines
             rows.append((i + 2, cleaned))  # +2: header is row 1

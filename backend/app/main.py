@@ -11,13 +11,14 @@ from .routers import (
     admin_people, admin_academics, admin_imports,
 )
 
-# Initialize database schema & seed
-prepare_database()  # create/stamp/upgrade the schema with Alembic
-try:
-    seed_database()
-    seed_academic_structure()
-except Exception as e:
-    print(f"Database seed notice: {e}")
+# Initialize database schema & seed (skipped on serverless cold starts using pre-seeded snapshot)
+if os.environ.get("ERP_SKIP_STARTUP_MIGRATE") != "1":
+    prepare_database()  # create/stamp/upgrade the schema with Alembic
+    try:
+        seed_database()
+        seed_academic_structure()
+    except Exception as e:
+        print(f"Database seed notice: {e}")
 
 app = FastAPI(
     title="Bennett University ERP Portal - Academic Operating System API",
@@ -68,7 +69,7 @@ else:
 app.add_middleware(
     CORSMiddleware,
     allow_origins=ALLOWED_ORIGINS,
-    allow_origin_regex=r"^(chrome-extension|moz-extension)://.*$|^https://[a-z0-9-]+\.hf\.space$",
+    allow_origin_regex=r"^(chrome-extension|moz-extension)://.*$|^https://[a-z0-9-]+\.(hf\.space|vercel\.app)$",
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "Accept"],
