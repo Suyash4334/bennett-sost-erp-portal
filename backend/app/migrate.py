@@ -74,6 +74,12 @@ def _alembic_config(connection: Optional[Connection] = None) -> Any:
 
 def migrate_connection(connection: Connection) -> None:
     """Apply the strategy above on an open connection (also used by tests)."""
+    # On Vercel serverless, avoid importing alembic (backend/alembic/ can shadow the pip package)
+    if os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"):
+        Base.metadata.create_all(bind=connection)
+        _ensure_dynamic_assignment_columns(connection)
+        return
+
     from alembic import command
 
     tables = set(inspect(connection).get_table_names())

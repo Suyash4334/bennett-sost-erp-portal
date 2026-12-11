@@ -7,16 +7,19 @@ import gzip
 import os
 import shutil
 import tempfile
+from typing import Optional
 
 from dotenv import load_dotenv
 
-_BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_APP_DIR = os.path.dirname(os.path.abspath(__file__))
+_BACKEND_DIR = os.path.dirname(_APP_DIR)
 load_dotenv(os.path.join(_BACKEND_DIR, ".env"))
 
 BACKEND_DIR = _BACKEND_DIR
+SNAPSHOT_LOADED = False
 
 # Vercel Serverless Runtime: unpack pre-seeded SQLite snapshot into writable temp dir (/tmp on Linux)
-if os.environ.get("VERCEL"):
+if os.environ.get("VERCEL") or os.environ.get("VERCEL_ENV"):
     _tmp_root = tempfile.gettempdir()
     _tmp_db = os.path.join(_tmp_root, "erp_portal.db")
     _tmp_uploads = os.path.join(_tmp_root, "erp_uploads")
@@ -25,13 +28,19 @@ if os.environ.get("VERCEL"):
     os.environ.setdefault("ERP_UPLOAD_DIR", _tmp_uploads)
     os.environ.setdefault("ERP_DEMO_MODE", "false")
     if not os.path.exists(_tmp_db):
-        _snap_gz = os.path.join(_BACKEND_DIR, "seed_snapshot.db.gz")
-        if os.path.exists(_snap_gz):
-            with gzip.open(_snap_gz, "rb") as _src, open(_tmp_db, "wb") as _dst:
-                shutil.copyfileobj(_src, _dst)
-            os.environ["ERP_SKIP_STARTUP_MIGRATE"] = "1"
+        for _cand in (
+            os.path.join(_APP_DIR, "seed_snapshot.db.gz"),
+            os.path.join(_BACKEND_DIR, "seed_snapshot.db.gz"),
+        ):
+            if os.path.exists(_cand):
+                with gzip.open(_cand, "rb") as _src, open(_tmp_db, "wb") as _dst:
+                    shutil.copyfileobj(_src, _dst)
+                os.environ["ERP_SKIP_STARTUP_MIGRATE"] = "1"
+                SNAPSHOT_LOADED = True
+                break
     else:
         os.environ["ERP_SKIP_STARTUP_MIGRATE"] = "1"
+        SNAPSHOT_LOADED = True
 
 
 def env_flag(name: str, default: bool = False) -> bool:
@@ -84,6 +93,6 @@ def max_upload_mb() -> int:
         return 10
 
 
-def max_upload_bytes(override_mb: int | None = None) -> int:
+def max_upload_bytes(override_mb: Optional[int] = None) -> int:
     mb = override_mb if (override_mb and override_mb > 0) else max_upload_mb()
     return mb * 1024 * 1024

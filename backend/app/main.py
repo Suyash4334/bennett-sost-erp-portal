@@ -1,6 +1,9 @@
 import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from .config import SNAPSHOT_LOADED
+from .database import SessionLocal
+from .models import User
 from .migrate import prepare_database
 from .seed import seed_database
 from .seed_academic import seed_academic_structure
@@ -12,13 +15,15 @@ from .routers import (
 )
 
 # Initialize database schema & seed (skipped on serverless cold starts using pre-seeded snapshot)
+_STARTUP_ERROR = None
 if os.environ.get("ERP_SKIP_STARTUP_MIGRATE") != "1":
-    prepare_database()  # create/stamp/upgrade the schema with Alembic
     try:
+        prepare_database()  # create/stamp/upgrade the schema with Alembic (or create_all on Vercel)
         seed_database()
         seed_academic_structure()
     except Exception as e:
-        print(f"Database seed notice: {e}")
+        _STARTUP_ERROR = f"{type(e).__name__}: {e}"
+        print(f"Database startup notice: {_STARTUP_ERROR}")
 
 app = FastAPI(
     title="Bennett University ERP Portal - Academic Operating System API",
@@ -105,7 +110,22 @@ from fastapi.responses import FileResponse
 def health_check():
     # B-12 FIX: Return real current timestamp instead of hardcoded stale value.
     import datetime as _dt
-    return {"status": "healthy", "timestamp": _dt.datetime.utcnow().isoformat() + "Z"}
+    user_count = None
+    try:
+        db = SessionLocal()
+        try:
+            user_count = db.query(User).count()
+        finally:
+            db.close()
+    except Exception as e:
+        user_count = f"err:{e}"
+    return {
+        "status": "healthy" if _STARTUP_ERROR is None else "degraded",
+        "timestamp": _dt.datetime.utcnow().isoformat() + "Z",
+        "snapshot_loaded": SNAPSHOT_LOADED,
+        "users": user_count,
+        "startup_error": _STARTUP_ERROR,
+    }
 
 # Serve frontend build if dist exists
 dist_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "frontend", "dist"))
