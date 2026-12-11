@@ -45,7 +45,7 @@ export const Login: React.FC = () => {
         playsInline
         className="absolute inset-0 w-full h-full object-cover z-0 pointer-events-none"
       >
-        <source src="/gate.mp4" type="video/mp4" />
+        <source src={`${import.meta.env.BASE_URL}gate.mp4`} type="video/mp4" />
       </video>
 
       {/* Dark Tint Overlay for Contrast & Readability */}

@@ -30,7 +30,33 @@ import {
   FacultyActionCenter,
 } from '../types';
 
-const API_BASE = '/api';
+function resolveApiOrigin(): string {
+  // 1. Build-time configured backend URL (e.g., Render.com HTTPS URL for GitHub Pages)
+  const envOrigin = (import.meta.env.VITE_API_URL || '').trim().replace(/\/+$/, '');
+  if (envOrigin) return envOrigin;
+
+  // 2. Optional URL query override (?api=https://your-backend.onrender.com) persisted in localStorage
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const qApi = (params.get('api') || '').trim().replace(/\/+$/, '');
+    if (qApi && /^https?:\/\//i.test(qApi)) {
+      localStorage.setItem('erp_api_origin', qApi);
+      return qApi;
+    }
+    const saved = (localStorage.getItem('erp_api_origin') || '').trim().replace(/\/+$/, '');
+    if (saved && /^https?:\/\//i.test(saved) && window.location.hostname.endsWith('github.io')) {
+      return saved;
+    }
+  } catch {
+    // ignore storage/URL errors
+  }
+
+  // 3. Default same-origin / Vite proxy (/api)
+  return '';
+}
+
+const API_ORIGIN = resolveApiOrigin();
+const API_BASE = API_ORIGIN ? `${API_ORIGIN}/api` : '/api';
 
 function getAuthHeaders(): HeadersInit {
   const token = localStorage.getItem('erp_token');
@@ -526,7 +552,8 @@ export const api = {
 
   async fetchProtectedPdfBlob(apiUrl: string): Promise<Blob> {
     const token = localStorage.getItem('erp_token');
-    const res = await fetch(apiUrl, {
+    const resolvedUrl = apiUrl.startsWith('/') && API_ORIGIN ? `${API_ORIGIN}${apiUrl}` : apiUrl;
+    const res = await fetch(resolvedUrl, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
     });
     if (!res.ok) {
